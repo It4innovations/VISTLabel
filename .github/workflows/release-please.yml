@@ -1,0 +1,29 @@
+# Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
+# SPDX-License-Identifier: MIT
+
+# Keeps a "chore: release <version>" pull request open with the next
+# version and its CHANGELOG.md entries, worked out from the Conventional
+# Commits on main. Merging that pull request tags v<version> and publishes
+# the GitHub release. See "Version" in README.md.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    # Releases are made in the IT4I repository only; a fork that sends
+    # pull requests there must not cut releases of its own.
+    if: github.repository == 'It4innovations/VISTLabel'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
