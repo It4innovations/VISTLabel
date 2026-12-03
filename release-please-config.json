@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "4930216338e3ef34b194432496efae2f8d241ebc",
+  "pull-request-title-pattern": "chore: release ${version}",
+  "packages": {
+    ".": {
+      "release-type": "python",
+      "package-name": "vistlabel",
+      "changelog-path": "CHANGELOG.md",
+      "include-component-in-tag": false,
+      "extra-files": [
+        { "type": "generic", "path": "README.md" },
+        { "type": "generic", "path": "docs/index.md" },
+        { "type": "generic", "path": "docs/programmer-documentation.md" },
+        { "type": "generic", "path": "docs/technical-documentation.md" }
+      ]
+    }
+  }
+}
