@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/It4innovations/VISTLabel/compare/v1.1.0...v1.2.0) (2026-12-03)
+
+
+### Features
+
+* add project download and import, release 1.1.0 ([7784d51](https://github.com/It4innovations/VISTLabel/commit/7784d5153758d1b63204122cb3f87edf6902d238))
+
 ## 1.1.0 (2026-12-03)
 
 ### Features
