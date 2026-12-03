@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Software | VISTLabel – Video Instance Segmentation, Tracking and Labeling |
-| Version | 1.0.0 |
+| Version | 1.1.0 <!-- x-release-please-version --> |
 | Repository | <https://github.com/It4innovations/VISTLabel> |
 | Licence | MIT, © 2026 IT4Innovations, VSB – Technical University of Ostrava |
 
