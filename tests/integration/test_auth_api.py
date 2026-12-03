@@ -191,7 +191,9 @@ def test_cli_set_password_status_and_revoke(
 
 
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
-    from vistlabel import __version__
+    # The checkout's version, not the installed metadata, which an editable
+    # install only refreshes on the next pip install.
+    from vistlabel.version import package_version
 
     assert cli(["version"]) == 0
-    assert capsys.readouterr().out.strip() == __version__
+    assert capsys.readouterr().out.strip() == package_version()

@@ -218,11 +218,30 @@ server is stopped.
 
 ### Version
 
-The version is defined once, in `pyproject.toml` (currently `1.0.0`), and
-read from the installed package metadata: `vistlabel version` or
-`vistlabel --version`, `GET /api/v1/version`, `GET /api/v1/health`
-(`package_version`) and the **System status** dialog all show it. After
-changing it, reinstall (`pip install -e .`) so the metadata follows.
+<!-- x-release-please-start-version -->
+The version is defined once, in `pyproject.toml` (currently `1.1.0`).
+<!-- x-release-please-end -->
+VISTLabel reads it from the checkout's `pyproject.toml` (outside a source
+checkout, from the installed package metadata), so the version follows a
+`git pull` without a reinstall. `vistlabel version` or `vistlabel --version`,
+`GET /api/v1/version`, `GET /api/v1/health` (`package_version`), the
+**System status** dialog and the header of the Projects page show it. All of
+them except the CLI also show the commit the server runs from, with `-dirty`
+when tracked files were changed locally. That is how to tell two
+installations apart between releases.
+
+Releases are made with
+[release-please](https://github.com/googleapis/release-please) from the
+[Conventional Commits](https://www.conventionalcommits.org/) on `main`:
+`fix:` raises the patch version, `feat:` the minor version, and `!` after the
+type or a `BREAKING CHANGE:` footer the major version. After every push to
+`main` of It4innovations/VISTLabel, the `release-please` workflow keeps a
+pull request titled `chore: release <version>` open with the new version and
+the `CHANGELOG.md` entries; merging it tags `v<version>` and publishes the
+GitHub release. A `Release-As: x.y.z` footer in a commit message asks for a
+particular version instead. The workflow runs only in the IT4I repository, so
+forks don't cut releases of their own, and it needs **Settings → Actions →
+General → Allow GitHub Actions to create and approve pull requests** there.
 
 ### Optional: model backends
 

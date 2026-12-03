@@ -183,6 +183,15 @@ a:hover {
   text-transform: uppercase;
 }
 
+/* Pulled towards the logo, whose own right margin separates it from the nav. */
+.lv-version {
+  margin: 0 20px 0 -12px;
+  color: var(--lv-text-secondary);
+  font-size: 12px;
+  font-family: var(--lv-font-mono);
+  white-space: nowrap;
+}
+
 .lv-nav {
   display: flex;
   align-items: center;

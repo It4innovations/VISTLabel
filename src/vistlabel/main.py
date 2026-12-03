@@ -17,7 +17,6 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from vistlabel import __version__
 from vistlabel.api.auth import router as auth_router
 from vistlabel.api.auto_preannotate import router as auto_preannotate_router
 from vistlabel.api.dataset_imports import router as dataset_imports_router
@@ -27,6 +26,7 @@ from vistlabel.api.health import router as health_router
 from vistlabel.api.help import router as help_router
 from vistlabel.api.objects import router as objects_router
 from vistlabel.api.pages import router as pages_router
+from vistlabel.api.project_archives import router as project_archives_router
 from vistlabel.api.projects import router as projects_router
 from vistlabel.api.propagation import router as propagation_router
 from vistlabel.api.review_queue import router as review_queue_router
@@ -41,6 +41,7 @@ from vistlabel.projects.store import ProjectStore
 from vistlabel.segmentation.registry import build_registry
 from vistlabel.segmentation.sessions import BackendSessionManager
 from vistlabel.settings import AppSettings, load_settings
+from vistlabel.version import package_version
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
@@ -58,7 +59,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     settings = settings or load_settings()
     configure_logging(settings.logging)
 
-    app = FastAPI(title="VISTLabel", version=__version__)
+    app = FastAPI(title="VISTLabel", version=package_version())
     app.state.started_at_monotonic = time.monotonic()
     app.state.settings = settings
     app.state.registry = build_registry(settings)
@@ -84,9 +85,10 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     app.include_router(health_router)
     app.include_router(auth_router)
-    # Before projects_router, so /projects/import-dataset is never read as
-    # a project_id.
+    # Before projects_router, so /projects/import-dataset and
+    # /projects/import-project are never read as a project_id.
     app.include_router(dataset_imports_router)
+    app.include_router(project_archives_router)
     app.include_router(projects_router)
     app.include_router(frame_annotations_router)
     app.include_router(objects_router)
@@ -111,7 +113,7 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _version(_: argparse.Namespace) -> int:
-    print(__version__)
+    print(package_version())
     return 0
 
 
@@ -169,7 +171,7 @@ def _auth_revoke_sessions(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vistlabel")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {package_version()}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     serve_parser = subparsers.add_parser("serve", help="run the VISTLabel FastAPI application")
