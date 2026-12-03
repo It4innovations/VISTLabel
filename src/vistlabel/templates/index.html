@@ -13,6 +13,11 @@
   <header class="lv-header">
     {% include "_brand.html" %}
     <span class="lv-logo">VISTLabel</span>
+    <span
+      class="lv-version"
+      id="app-version"
+      title="VISTLabel version and the commit this server runs from"
+    >v{{ app_version() }}</span>
     <nav class="lv-nav">
       <a href="/" class="active">Projects</a>
       <a href="/help" id="open-help-link">Help</a>

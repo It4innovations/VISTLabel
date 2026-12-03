@@ -53,7 +53,9 @@ workspace's header. Sign out on a shared computer.
 The **Projects** page lists every project as a card with a thumbnail of the
 first frame, its size, frame rate and frame count, and a progress bar:
 blue for annotated frames, green for reviewed ones. Type in the search box
-to filter the list by name.
+to filter the list by name. Next to the VISTLabel logo in the header is
+the version this VISTLabel runs, with the commit it was installed from in
+brackets (`-dirty` when its files were changed locally).
 
 Each card has:
 

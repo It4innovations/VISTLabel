@@ -10,18 +10,21 @@ import time
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from vistlabel import __version__
 from vistlabel.diagnostics.system import SystemDiagnosticsReport, run_system_diagnostics
 from vistlabel.domain.jobs import JobRecord, JobStatus
 from vistlabel.persistence.atomic import load_model
 from vistlabel.persistence.paths import jobs_dir, projects_root
 from vistlabel.segmentation.base import BackendDescriptor
+from vistlabel.version import package_version, source_revision
 
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
 
 class VersionResponse(BaseModel):
     version: str
+    #: Commit of the checkout the server runs from (``-dirty`` with local
+    #: changes); ``None`` outside a git checkout.
+    revision: str | None = None
 
 
 class BackendDescriptorResponse(BaseModel):
@@ -60,7 +63,7 @@ def health(request: Request) -> SystemDiagnosticsReport:
 
 @router.get("/version")
 def version() -> VersionResponse:
-    return VersionResponse(version=__version__)
+    return VersionResponse(version=package_version(), revision=source_revision())
 
 
 @router.get("/models")

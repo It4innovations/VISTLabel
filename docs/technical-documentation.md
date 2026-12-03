@@ -57,6 +57,7 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | Package / module | Responsibility |
 | --- | --- |
 | `main.py` | `create_app()` application factory; `vistlabel` CLI (`serve`, `version`, `auth set-password|status|revoke-sessions`). |
+| `version.py` | `version_label()`: package version plus the commit of the git checkout (`-dirty` with local changes), shown in the Projects page header and `/api/v1/health`. |
 | `settings.py` | `AppSettings` (pydantic-settings): YAML file + `VISTLABEL_<SECTION>__<KEY>` environment overrides; rejects the removed `auth` section and the renamed `models.sam31` key. |
 | `logging_config.py` | JSON log formatter (stdlib only). |
 | `auth/` | `account.py` single account (Argon2id hash); `passwords.py` hashing and strength rules; `sessions.py` server-side sessions and `LoginRateLimiter`; `middleware.py` `AuthMiddleware` (session + CSRF/same-origin). |
@@ -186,7 +187,7 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | Method | Path | Purpose | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/health` *(public)* | Filesystem, FFmpeg, Python, CUDA checks, version | `SystemDiagnosticsReport` |
-| GET | `/api/v1/version` *(public)* | Package version | `{"version": "1.0.0"}` |
+| GET | `/api/v1/version` *(public)* | Package version and checkout commit | `{"version": "1.0.0", "revision": "0fe2702"}` (`revision` is `null` outside a git checkout) |
 | GET | `/api/v1/models` | Backend descriptors and default backend | `ModelsResponse` |
 | GET | `/api/v1/metrics` | Uptime, project count, annotated frames, jobs by status, backend availability | `MetricsResponse` |
 | POST | `/api/v1/auth/login` *(public)* | `{username, password}` → sets cookie; 401 wrong, 429 rate-limited, 503 no account | `AuthStatus` |
