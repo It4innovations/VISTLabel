@@ -224,9 +224,10 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     app.include_router(health_router)
     app.include_router(auth_router)
-    # Before projects_router, so /projects/import-dataset is never read as
-    # a project_id.
+    # Before projects_router, so /projects/import-dataset and
+    # /projects/import-project are never read as a project_id.
     app.include_router(dataset_imports_router)
+    app.include_router(project_archives_router)
     app.include_router(projects_router)
     app.include_router(frame_annotations_router)
     app.include_router(objects_router)
@@ -240,7 +241,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     return app
 ```
 
-**Explanation.** All long-lived services are created once and kept on `app.state`, which makes the app testable: the test suite calls `create_app(AppSettings(workspace=…))` with a temporary workspace. The three `recover_*` calls implement crash recovery at every start (staging directories removed, running propagation runs → `interrupted`, pending/running jobs → `failed`). Router order matters where paths overlap (`/projects/import-dataset` vs. `/projects/{project_id}`).
+**Explanation.** All long-lived services are created once and kept on `app.state`, which makes the app testable: the test suite calls `create_app(AppSettings(workspace=…))` with a temporary workspace. The three `recover_*` calls implement crash recovery at every start (staging directories removed, running propagation runs → `interrupted`, pending/running jobs → `failed`). Router order matters where paths overlap (`/projects/import-dataset` and `/projects/import-project` vs. `/projects/{project_id}`).
 
 ### Excerpt 2 – Authentication middleware and CSRF guard
 

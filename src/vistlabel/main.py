@@ -26,6 +26,7 @@ from vistlabel.api.health import router as health_router
 from vistlabel.api.help import router as help_router
 from vistlabel.api.objects import router as objects_router
 from vistlabel.api.pages import router as pages_router
+from vistlabel.api.project_archives import router as project_archives_router
 from vistlabel.api.projects import router as projects_router
 from vistlabel.api.propagation import router as propagation_router
 from vistlabel.api.review_queue import router as review_queue_router
@@ -84,9 +85,10 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     app.include_router(health_router)
     app.include_router(auth_router)
-    # Before projects_router, so /projects/import-dataset is never read as
-    # a project_id.
+    # Before projects_router, so /projects/import-dataset and
+    # /projects/import-project are never read as a project_id.
     app.include_router(dataset_imports_router)
+    app.include_router(project_archives_router)
     app.include_router(projects_router)
     app.include_router(frame_annotations_router)
     app.include_router(objects_router)

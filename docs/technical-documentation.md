@@ -61,9 +61,9 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | `settings.py` | `AppSettings` (pydantic-settings): YAML file + `VISTLABEL_<SECTION>__<KEY>` environment overrides; rejects the removed `auth` section and the renamed `models.sam31` key. |
 | `logging_config.py` | JSON log formatter (stdlib only). |
 | `auth/` | `account.py` single account (Argon2id hash); `passwords.py` hashing and strength rules; `sessions.py` server-side sessions and `LoginRateLimiter`; `middleware.py` `AuthMiddleware` (session + CSRF/same-origin). |
-| `api/` | Routers: `auth`, `pages`, `projects`, `dataset_imports`, `frame_annotations`, `objects`, `segmentation`, `propagation`, `review_queue`, `auto_preannotate`, `exports`, `health`, `help`; `deps.py` shared lookups. |
+| `api/` | Routers: `auth`, `pages`, `projects`, `dataset_imports`, `project_archives`, `frame_annotations`, `objects`, `segmentation`, `propagation`, `review_queue`, `auto_preannotate`, `exports`, `health`, `help`; `deps.py` shared lookups. |
 | `domain/` | Pydantic schemas: `project.py`, `labels.py`, `objects.py`, `frames.py`, `tracking.py`, `jobs.py`, `exports.py`. |
-| `projects/` | `store.py` `ProjectStore` (create/list/get/update/delete, labels, recovery, lock factory); `ids.py` ULID project ids; `sanitize.py` display-name sanitising; `errors.py`. |
+| `projects/` | `store.py` `ProjectStore` (create/list/get/update/delete, labels, recovery, lock factory); `archive.py` whole-project ZIP export (streamed) and checked import; `ids.py` ULID project ids; `sanitize.py` display-name sanitising; `errors.py`. |
 | `video/` | `ffmpeg.py` binary discovery; `validation.py` ffprobe checks; `upload.py` streaming upload, transcode planning, finalise; `frames.py` frame index, frame/thumbnail decode and cache. |
 | `annotations/` | `frames_service.py` per-frame load/save; `objects_service.py` objects and class operations incl. delete/restore; `occlusion.py` occlusion state and review reasons; `png_mask.py` browser PNG ↔ boolean mask; `errors.py`. |
 | `segmentation/` | `base.py` protocol and data classes; `registry.py`; `sessions.py` LRU session cache; `fake.py`, `sam21.py`, `sam3.py`, `yolo_sam.py` backends; `yolo_detector.py`, `yolo_class_mapping.py`; `_stub.py` unavailable-backend mix-in; `checkpoints.py` cached SHA-256 of checkpoints; `torch_utils.py` lazy device/dtype helpers and chunked preprocessing. |
@@ -204,6 +204,8 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | --- | --- | --- |
 | POST | `/api/v1/projects` | Create project + upload MP4 (`multipart/form-data`: `project_name`, `video_file`, optional `max_width`, `max_height`, `target_fps`, `keep_every_nth`) → 201 `ProjectState` |
 | POST | `/api/v1/projects/import-dataset` | Create project from COCO/YOLO ZIP (`project_name`, `dataset_file`, `dataset_format` = auto/coco/yolo, `frame_rate`, `keep_every_nth`) → 201 with import report |
+| POST | `/api/v1/projects/import-project` | Create project from a project archive (`project_file`, optional `project_name`; empty keeps the archived name) → 201 `{project, report}` ([section 9.1](#91-project-archive)) |
+| GET | `/api/v1/projects/{p}/archive` | Whole project as `<name>.vistlabel.zip`, streamed ([section 9.1](#91-project-archive)) |
 | GET | `/api/v1/projects` | List projects (with derived progress) |
 | GET | `/api/v1/projects/{p}` | Project state |
 | PATCH | `/api/v1/projects/{p}` | Status and/or `ui_state` with `expected_revision` |
@@ -375,6 +377,32 @@ export_manifest.json  validation_report.json  dataset.zip
 
 **Validation report** fields: `image_count`, `object_count_by_class`, `negative_frame_count`, `train_frame_count`, `val_frame_count`, `missing_or_malformed_labels`, `invalid_polygons`, `tiny_masks` (< 4 px), `multipart_instances`, `yolo_bridge_conversions`, `split_component_conversions`, `dropped_instances`, `frame_leakage_risks`, `model_provenance_summary`, `source_project_id`, `source_video_sha256`, `warnings`, `errors`.
 
+### 9.1 Project archive
+
+Not a training dataset: `projects/archive.py` moves a whole project between installations (a colleague annotates it, then sends it back). `GET /projects/{p}/archive` streams the ZIP while writing it (`zipfile` on an unseekable sink, so data descriptors and ZIP64 as needed; the video is stored, documents deflated), so a project of tens of GB never needs a copy on disk.
+
+```
+vistlabel-project.json        format "vistlabel-project", format_version 1, vistlabel_version,
+                              vistlabel_revision, exported_at, project_id, project_name, schema_versions
+project/project.json  project/labels.json  project/source/video.mp4
+project/cache/frame_timestamps.json
+project/annotations/objects.json, frames/<shard>/<frame>.json, deleted_objects/<id>.json
+project/tracking/runs/<run>.json  project/logs/events.jsonl
+```
+
+Everything else of the project directory stays behind: the frame and thumbnail cache and model sessions (rebuilt on demand), job records and locks (meaningful only to the running process) and `exports/`. The archive is a snapshot of the files at download time; nothing is locked.
+
+`POST /projects/import-project` streams the upload into a `projects/.tmp-<uuid>/` staging directory (removed afterwards, and by start-up recovery after a crash), then:
+
+1. refuses a ZIP without the manifest, of another `format`, or of a newer `format_version`;
+2. takes only members under `project/` that fully match the whitelist `ARCHIVED_MEMBERS` (their patterns cannot express `..` or absolute paths); others are skipped and listed as a warning, a duplicate is refused, and the five required documents plus the video must be present;
+3. checks free disk space against the declared unpacked size and the `upload.minimum_free_disk_space_gb` floor, and refuses documents over 1 GiB;
+4. validates every document against its model through the schema migrations (a newer `schema_version` → 422 telling the operator to update);
+5. streams the video out while hashing it; it must match `source.sha256` of `project.json` and pass the upload's ffprobe validation;
+6. marks runs still `running` as `interrupted` (resumable), gives the project a new `project_id` (and the optional new name) and promotes it with one `os.replace`.
+
+An import never replaces a project. The report says whether the project the archive came from exists here (`source_project_exists`, so the UI can suggest deleting the old copy) and warns when the archive came from another version or commit. The upload limit is twice `upload.maximum_file_size_gb`, since masks of a long video can rival the video in size.
+
 ---
 
 ## 10. Configuration
@@ -421,7 +449,7 @@ export_manifest.json  validation_report.json  dataset.zip
 | Brute force | Sliding-window limiter per client address; 429 + `Retry-After`. | `auth/sessions.py` (`LoginRateLimiter`), `api/auth.py` |
 | Open redirect | `next` after sign-in is restricted to local paths. | `api/pages.py`, `static/js/login.js` |
 | Path traversal | Project ids generated server-side and validated by regex; export ids validated; `is_safe_child_path` (resolved strict descendant) before any `rmtree`; names never used as paths. | `projects/ids.py`, `persistence/safety.py`, `projects/store.py`, `exports/service.py` |
-| Malicious archives | Dataset ZIPs are read member by member, never extracted; text members > 1 GiB refused; Pillow decompression-bomb errors handled. | `imports/archive.py` |
+| Malicious archives | Dataset ZIPs are read member by member, never extracted; text members > 1 GiB refused; Pillow decompression-bomb errors handled. Project archives write only whitelisted member paths into a staging directory, validate every document and the video's SHA-256, and always create a new project id. | `imports/archive.py`, `projects/archive.py` |
 | Malicious media | Container inspected with ffprobe; FFmpeg called with argument lists (no shell), timeout 1 h. | `video/validation.py`, `video/upload.py` |
 | Markup injection via docs | Help Markdown is HTML-escaped before rendering; only `<kbd>` kept; only images from `docs/images/` are shown (anything else is reduced to its alt text), served by `/help/images/{file}` for plain file names with an image extension, SVG with a sandboxing CSP. | `help/markdown.py`, `api/help.py` |
 | Wrong MIME for scripts on Windows | `.js`/`.css` MIME types pinned explicitly (registry may say `text/plain`). | `main.py` |
