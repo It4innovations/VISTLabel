@@ -13,6 +13,11 @@
   <header class="lv-header">
     {% include "_brand.html" %}
     <span class="lv-logo">VISTLabel</span>
+    <span
+      class="lv-version"
+      id="app-version"
+      title="VISTLabel version and the commit this server runs from"
+    >v{{ app_version() }}</span>
     <nav class="lv-nav">
       <a href="/" class="active">Projects</a>
       <a href="/help" id="open-help-link">Help</a>
@@ -46,6 +51,12 @@
       <span class="lv-count" id="project-count"></span>
 
       <div class="lv-toolbar-right">
+        <button
+          type="button"
+          class="lv-btn"
+          id="import-project-button"
+          title="Open a project downloaded from another VISTLabel (.vistlabel.zip)"
+        >Import project</button>
         <button type="button" class="lv-btn lv-btn-primary" id="create-project-button">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
             <path d="M12 5v14M5 12h14" />
@@ -141,6 +152,12 @@
                 data-project-id="{{ project.project_id }}"
                 data-project-title="{{ project.name }}"
               >Export</button>
+              <a
+                class="lv-btn lv-download-button"
+                href="/api/v1/projects/{{ project.project_id }}/archive"
+                download
+                title="Download the whole project (video, annotations, classes) to open it in another VISTLabel"
+              >Download</a>
               <a class="lv-btn lv-open-button" href="/projects/{{ project.project_id }}">Open</a>
             </div>
             {% else %}
@@ -195,6 +212,7 @@
             <select id="create-source" class="lv-select" style="width: 100%">
               <option value="video" selected>MP4 video</option>
               <option value="dataset">COCO or YOLO dataset (.zip)</option>
+              <option value="project">VISTLabel project (.vistlabel.zip)</option>
             </select>
           </div>
 
@@ -290,6 +308,18 @@
               <p class="lv-hint">
                 Counted in filename order. 2 keeps half the images, 3 keeps a third, and so on;
                 the other images and their annotations are left out.
+              </p>
+            </div>
+          </div>
+
+          <div id="project-source-fields" hidden>
+            <div class="lv-field lv-file">
+              <label class="lv-label" for="project_file">Project ZIP</label>
+              <input type="file" id="project_file" name="project_file" accept=".zip" disabled />
+              <p class="lv-hint">
+                A project saved with <strong>Download</strong> in another VISTLabel. It is added
+                as a new project with everything it held: video, classes, masks, review state,
+                splits and propagation runs. Leave the name empty to keep the project's own.
               </p>
             </div>
           </div>

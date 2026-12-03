@@ -13,10 +13,13 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from vistlabel.projects.errors import ProjectNotFoundError
+from vistlabel.version import version_label
 
 router = APIRouter(tags=["pages"])
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
+#: A callable, so git is asked once (cached) on first render, not at import.
+templates.env.globals["app_version"] = version_label
 
 
 def asset_version() -> str:

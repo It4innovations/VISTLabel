@@ -53,7 +53,10 @@ workspace's header. Sign out on a shared computer.
 The **Projects** page lists every project as a card with a thumbnail of the
 first frame, its size, frame rate and frame count, and a progress bar:
 blue for annotated frames, green for reviewed ones. Type in the search box
-to filter the list by name.
+to filter the list by name. Next to the VISTLabel logo in the header is
+the version this VISTLabel runs, with the commit it was installed from in
+brackets (`-dirty` when its files were changed locally). Compare it with a
+colleague's before you [hand a project over](#hand-a-project-to-someone-else).
 
 Each card has:
 
@@ -63,6 +66,8 @@ Each card has:
   confirm;
 - **Export**, which opens the [export dialog](#export) without opening
   the project;
+- **Download**, which saves the whole project as one `.vistlabel.zip` file
+  to [open in another VISTLabel](#hand-a-project-to-someone-else);
 - **Open**, which opens the [annotation workspace](#annotation-workspace).
 
 ![Projects page with a project card](images/02-projects.png)
@@ -91,11 +96,46 @@ keeps that split as [split ranges](#splits). Use **Keep every nth image**
 to thin a large dataset. Anything that couldn't be imported is listed
 after the import.
 
+**VISTLabel project (.vistlabel.zip).** A project saved with **Download**,
+see [Hand a project to someone else](#hand-a-project-to-someone-else).
+
 Uploads show a progress bar and can be cancelled.
 
 ![Create project dialog with a custom resolution](images/03-create-project.png)
 
 ![Projects page after the upload, with the new project card](images/04-projects-after-upload.png)
+
+### Hand a project to someone else
+
+To let a colleague annotate a project in their own VISTLabel:
+
+1. Click **Download** on the project's card. The browser saves
+   `<project name>.vistlabel.zip`. It holds the video, the classes and
+   objects, every frame's masks and review state, the splits and the
+   propagation runs. It leaves out what VISTLabel rebuilds by itself
+   (decoded frames, thumbnails) and the dataset exports.
+2. Send the file however you share large files. It is about as big as the
+   video.
+3. Your colleague clicks **Import project** on their Projects page (or
+   **Create project** and the source **VISTLabel project**), chooses the
+   file and clicks **Create Project**. Leaving the name empty keeps the
+   project's name.
+
+The project opens exactly as it was saved. A propagation that was still
+running at the download comes back as an interrupted run that can be
+[resumed](#propagation).
+
+To get the finished work back, your colleague downloads the project the
+same way and you import their file. An import never replaces a project:
+it is always added as a new one, and VISTLabel tells you when the project
+it was made from is still on your list. Check the new one, then delete the
+old one. Two people annotating copies of one project at the same time
+can't merge their work, so hand a project over rather than sharing it.
+
+Import from the same VISTLabel version as far as possible: after the
+import VISTLabel says when the file came from a different version. A
+project saved by a newer VISTLabel than yours may refuse to open, and the
+message then says to update.
 
 ## Annotation workspace
 

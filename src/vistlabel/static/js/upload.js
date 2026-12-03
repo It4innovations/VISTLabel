@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
  * SPDX-License-Identifier: MIT */
-// Project creation with upload progress, cancellation and an unload guard,
-// plus the project-list search filter, the create-project modal, the
+// Project creation (MP4, dataset ZIP or a downloaded VISTLabel project) with
+// upload progress, cancellation and an unload guard, plus the project-list
+// search filter, the create-project modal, the
 // per-card status picker and the export dialog trigger.
 // Deliberately plain ES modules, no build step.
 
@@ -370,19 +371,26 @@ if (resolutionSelect) {
 
 // ---------------------------------------------------------------- source
 
-// A project comes from an MP4 or from a COCO/YOLO dataset ZIP (stitched into
-// a video server-side). Disabled inputs stay out of the FormData and out of
-// required-field validation, so only the chosen source's fields count.
+// A project comes from an MP4, from a COCO/YOLO dataset ZIP (stitched into a
+// video server-side) or from a project another VISTLabel downloaded. Disabled
+// inputs stay out of the FormData and out of required-field validation, so
+// only the chosen source's fields count.
 const sourceSelect = document.getElementById("create-source");
 const videoSourceFields = document.getElementById("video-source-fields");
 const datasetSourceFields = document.getElementById("dataset-source-fields");
+const projectSourceFields = document.getElementById("project-source-fields");
+const projectNameInput = document.getElementById("project_name");
 
 const datasetFrameModeSelect = document.getElementById("dataset-frame-mode");
 const datasetKeepEveryNthField = document.getElementById("dataset-keep-every-nth-field");
 const datasetKeepEveryNthInput = document.getElementById("dataset-keep-every-nth");
 
+function currentSource() {
+  return sourceSelect ? sourceSelect.value : "video";
+}
+
 function isDatasetSource() {
-  return Boolean(sourceSelect) && sourceSelect.value === "dataset";
+  return currentSource() === "dataset";
 }
 
 // keep_every_nth is only sent (enabled) when "Keep every nth image" is chosen.
@@ -394,24 +402,40 @@ function syncDatasetFrameFields() {
 }
 
 function syncSourceFields() {
-  const dataset = isDatasetSource();
-  videoSourceFields.hidden = dataset;
-  datasetSourceFields.hidden = !dataset;
-  for (const field of videoSourceFields.querySelectorAll("input, select")) {
-    field.disabled = dataset;
+  const source = currentSource();
+  const groups = [
+    ["video", videoSourceFields],
+    ["dataset", datasetSourceFields],
+    ["project", projectSourceFields],
+  ];
+  for (const [name, group] of groups) {
+    group.hidden = name !== source;
+    for (const field of group.querySelectorAll("input, select")) {
+      field.disabled = name !== source;
+    }
   }
-  for (const field of datasetSourceFields.querySelectorAll("input, select")) {
-    field.disabled = !dataset;
-  }
-  document.getElementById("dataset_file").required = dataset;
+  document.getElementById("dataset_file").required = source === "dataset";
+  document.getElementById("project_file").required = source === "project";
+  // An imported project keeps its own name unless a new one is typed.
+  projectNameInput.required = source !== "project";
+  projectNameInput.placeholder = source === "project" ? "Keep the project's name" : "";
   syncDatasetFrameFields();
-  if (!dataset) syncImportFields();
+  if (source === "video") syncImportFields();
 }
 
 if (sourceSelect) {
   sourceSelect.addEventListener("change", syncSourceFields);
   datasetFrameModeSelect.addEventListener("change", syncDatasetFrameFields);
   syncSourceFields();
+}
+
+const importProjectButton = document.getElementById("import-project-button");
+if (importProjectButton) {
+  importProjectButton.addEventListener("click", () => {
+    sourceSelect.value = "project";
+    syncSourceFields();
+    openModal();
+  });
 }
 
 function describeImportReport(report) {
@@ -432,12 +456,30 @@ function describeImportReport(report) {
   return lines.join("\n");
 }
 
+function describeProjectImport(project, report) {
+  const lines = [];
+  if (report.source_project_exists) {
+    lines.push(
+      `"${report.source_project_name}" is already in this VISTLabel -- probably the copy ` +
+        `that was sent away. The archive was added beside it as "${project.name}" ` +
+        `(#${project.project_id.slice(-6)}); delete the old project once you have ` +
+        "checked the new one.",
+    );
+  }
+  if (report.warnings.length) {
+    if (lines.length) lines.push("");
+    lines.push(...report.warnings);
+  }
+  return lines.join("\n");
+}
+
 // ----------------------------------------------------------------- upload
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   errorParagraph.textContent = "";
-  const dataset = isDatasetSource();
+  const source = currentSource();
+  const dataset = source === "dataset";
 
   const xhr = new XMLHttpRequest();
   activeXhr = xhr;
@@ -459,9 +501,10 @@ form.addEventListener("submit", (event) => {
   // re-encoded and indexed the video -- minutes for a long 4K recording.
   xhr.upload.addEventListener("load", () => {
     progressBar.removeAttribute("value");
-    progressLabel.textContent = dataset
-      ? "Building the video from the dataset on the server..."
-      : "Processing video on the server...";
+    progressLabel.textContent = {
+      dataset: "Building the video from the dataset on the server...",
+      project: "Unpacking and checking the project on the server...",
+    }[source] || "Processing video on the server...";
   });
 
   xhr.addEventListener("load", () => {
@@ -477,6 +520,10 @@ form.addEventListener("submit", (event) => {
         const { report } = JSON.parse(xhr.responseText);
         // Only worth interrupting for when something was skipped or changed.
         if (report.warnings.length) window.alert(describeImportReport(report));
+      } else if (source === "project") {
+        const { project, report } = JSON.parse(xhr.responseText);
+        const message = describeProjectImport(project, report);
+        if (message) window.alert(message);
       }
       window.location.reload();
     } else {
@@ -504,10 +551,15 @@ form.addEventListener("submit", (event) => {
     }
   };
 
-  xhr.open("POST", dataset ? "/api/v1/projects/import-dataset" : "/api/v1/projects");
+  const endpoints = {
+    video: "/api/v1/projects",
+    dataset: "/api/v1/projects/import-dataset",
+    project: "/api/v1/projects/import-project",
+  };
+  xhr.open("POST", endpoints[source]);
   xhr.setRequestHeader(CSRF_HEADER, CSRF_HEADER_VALUE);
   const formData = new FormData(form);
-  if (!dataset) {
+  if (source === "video") {
     for (const [name, value] of importOptionEntries()) {
       formData.append(name, value);
     }
