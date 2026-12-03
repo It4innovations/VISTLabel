@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from vistlabel.version import package_version, source_revision, version_label
+
 
 def test_health_reports_expected_sections(api_client: TestClient) -> None:
     response = api_client.get("/api/v1/health")
@@ -21,7 +23,14 @@ def test_version_reports_package_version(api_client: TestClient) -> None:
     response = api_client.get("/api/v1/version")
 
     assert response.status_code == 200
-    assert "version" in response.json()
+    assert response.json() == {"version": package_version(), "revision": source_revision()}
+
+
+def test_projects_page_shows_the_version(api_client: TestClient) -> None:
+    page = api_client.get("/")
+
+    assert 'id="app-version"' in page.text
+    assert f">v{version_label()}</span>" in page.text
 
 
 def test_models_lists_the_fake_backend(api_client: TestClient) -> None:

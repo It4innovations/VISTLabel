@@ -18,8 +18,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from vistlabel import __version__
 from vistlabel.settings import AppSettings
+from vistlabel.version import version_label
 from vistlabel.video.ffmpeg import FfmpegNotFoundError, find_ffmpeg_binaries
 
 SUPPORTED_PYTHON_RANGE = "3.11.x - 3.13.x (target for the GPU backends)"
@@ -114,7 +114,7 @@ def run_system_diagnostics(settings: AppSettings) -> SystemDiagnosticsReport:
     cuda = check_cuda()
     return SystemDiagnosticsReport(
         status=_overall_status([filesystem, ffmpeg, python, cuda]),
-        package_version=__version__,
+        package_version=version_label(),
         filesystem=filesystem,
         ffmpeg=ffmpeg,
         python=python,
