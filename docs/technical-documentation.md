@@ -187,7 +187,7 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | Method | Path | Purpose | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/health` *(public)* | Filesystem, FFmpeg, Python, CUDA checks, version | `SystemDiagnosticsReport` |
-| GET | `/api/v1/version` *(public)* | Package version and checkout commit | `{"version": "1.0.0", "revision": "0fe2702"}` (`revision` is `null` outside a git checkout) |
+| GET | `/api/v1/version` *(public)* | Package version and checkout commit | `{"version": "1.0.0", "revision": "1954c08"}` (`revision` is `null` outside a git checkout) |
 | GET | `/api/v1/models` | Backend descriptors and default backend | `ModelsResponse` |
 | GET | `/api/v1/metrics` | Uptime, project count, annotated frames, jobs by status, backend availability | `MetricsResponse` |
 | POST | `/api/v1/auth/login` *(public)* | `{username, password}` → sets cookie; 401 wrong, 429 rate-limited, 503 no account | `AuthStatus` |

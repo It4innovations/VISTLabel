@@ -4,11 +4,11 @@
 
 ### Features
 
-* add project download and import ([b27eee8](https://github.com/It4innovations/VISTLabel/commit/b27eee8f151fdace7f5fe1be3c4e2af2eed1b309))
-* show the version and commit in the header ([dbde53e](https://github.com/It4innovations/VISTLabel/commit/dbde53e0a594d32cf6a9a41815e66103dca14bc4))
-* add Shift+D to toggle every object on the frame ([0fe2702](https://github.com/It4innovations/VISTLabel/commit/0fe270269fae9a23f2ed51685919ceb99423be5a))
-* overwrite masks in the propagated range by default, hand-edited and deactivated ones included; `POST /propagate` keeps them with `overwrite_manual_masks: false` ([b1e7b77](https://github.com/It4innovations/VISTLabel/commit/b1e7b77b473bef69b28b7047c2bf4446e3cb9fcd))
+* add project download and import ([49ea0dc](https://github.com/It4innovations/VISTLabel/commit/49ea0dc00437144dbe7f29ef52db59579947357c))
+* show the version and commit in the header ([c3fedef](https://github.com/It4innovations/VISTLabel/commit/c3fedef31a9baada83409f2980a71a90f65b01f2))
+* add Shift+D to toggle every object on the frame ([1954c08](https://github.com/It4innovations/VISTLabel/commit/1954c0844353dbf1717b5951bbdceebb915d9338))
+* overwrite masks in the propagated range by default, hand-edited and deactivated ones included; `POST /propagate` keeps them with `overwrite_manual_masks: false` ([addf0e0](https://github.com/It4innovations/VISTLabel/commit/addf0e0a24c33f6158102c180f9a94eecbcfefbc))
 
 ### Bug Fixes
 
-* keep the mask of a deactivated object on brush strokes ([4e2ac24](https://github.com/It4innovations/VISTLabel/commit/4e2ac24e80d9ee048fc78340bc486a1271295426))
+* keep the mask of a deactivated object on brush strokes ([0f22a89](https://github.com/It4innovations/VISTLabel/commit/0f22a893264f64f85bb26a835341e208e1acfe77))
