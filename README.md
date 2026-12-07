@@ -329,8 +329,8 @@ MIT, Copyright (c) 2026 IT4Innovations, VSB-Technical University of
 Ostrava (see [`LICENSE`](LICENSE)).
 
 The MIT license covers the VISTLabel source code only. The IT4Innovations
-logo (`src/vistlabel/static/img/it4i-logo.png`) and the Technology Agency
-of the Czech Republic logo (`src/vistlabel/static/img/tacr_logo_eng.png`)
+logo (`it4i-logo.png`) and the Technology Agency
+of the Czech Republic logo (`tacr_logo_eng.png`)
 are trademarks of their respective owners and are not licensed under MIT.
 
 Third-party components are not part of this repository and keep their own
