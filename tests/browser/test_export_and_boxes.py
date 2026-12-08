@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
+from tests.browser.workspace_helpers import add_class, mask_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -25,13 +26,9 @@ _CANVAS_PIXELS = """() => {
 def _seed_one_object(page: Page, live_server_url: str, project_id: str) -> None:
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    add_class(page, "pipette")
+    mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
 
 
 def test_show_boxes_draws_a_sharp_tag_and_is_remembered_across_reload(
