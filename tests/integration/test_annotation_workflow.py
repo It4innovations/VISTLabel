@@ -1,4 +1,4 @@
-﻿# Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
+# Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
 # SPDX-License-Identifier: MIT
 
 from __future__ import annotations
@@ -261,9 +261,11 @@ def test_segment_with_unavailable_backend_returns_409(
     assert response.status_code == 409
 
 
-def test_a_class_leaves_the_list_with_its_last_object(
+def test_a_class_stays_in_the_list_without_objects(
     api_client: TestClient, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
+    """Classes are defined with the project (count, names, colors) and stay
+    until deleted, so deleting or relabeling their last object keeps them."""
     project_id = create_project_with_video(api_client, "class pruning")["project_id"]
     labels_url = f"/api/v1/projects/{project_id}/labels"
     api_client.put(
@@ -298,17 +300,16 @@ def test_a_class_leaves_the_list_with_its_last_object(
         assert response.status_code == 204, response.text
 
     delete(qr_a)
-    assert names() == ["qr", "hand", "tube"]  # qr_b still uses it
+    assert names() == ["qr", "hand", "tube"]
     delete(qr_b)
-    # tube never had an object (e.g. declared by an imported dataset): kept.
-    assert names() == ["hand", "tube"]
+    assert names() == ["qr", "hand", "tube"]
 
     relabeled = api_client.patch(
         f"/api/v1/projects/{project_id}/objects/{hand}",
         json={"expected_revision": revision(), "label_id": 2, "label_name": "tube"},
     )
     assert relabeled.status_code == 200, relabeled.text
-    assert names() == ["tube"]
+    assert names() == ["qr", "hand", "tube"]
 
 
 def test_changing_an_objects_class_relabels_it_on_every_frame(
