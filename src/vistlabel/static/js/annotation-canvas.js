@@ -270,6 +270,19 @@ function loadImage(src) {
   });
 }
 
+// A saved mask's URL stays the same while edits and propagation rewrite
+// the mask behind it, and an <img> load reuses whatever image this page
+// already decoded for that URL (whatever its Cache-Control) -- the old
+// mask. fetch with no-store always asks the server.
+async function loadMaskImage(frameIndex, objectId) {
+  const response = await fetch(
+    `/api/v1/projects/${projectId}/frames/${frameIndex}/objects/${objectId}/mask.png`,
+    { cache: "no-store" }
+  );
+  if (!response.ok) throw new Error(`mask request failed: HTTP ${response.status}`);
+  return createImageBitmap(await response.blob());
+}
+
 function maskBase64ToImage(base64Png) {
   return loadImage(`data:image/png;base64,${base64Png}`);
 }
@@ -579,9 +592,7 @@ async function fetchFrameData(frameIndex) {
       // earlier session, not only ones created in the current one.
       let binary = objectMaskCache.get(`${frameIndex}:${entry.object_id}`);
       if (!binary) {
-        const maskImage = await loadImage(
-          `/api/v1/projects/${projectId}/frames/${frameIndex}/objects/${entry.object_id}/mask.png`
-        );
+        const maskImage = await loadMaskImage(frameIndex, entry.object_id);
         binary = blankBinaryCanvas();
         binary.getContext("2d").drawImage(maskImage, 0, 0);
       }
@@ -981,6 +992,22 @@ function cacheMask(key, canvas) {
   for (const oldKey of objectMaskCache.keys()) {
     if (objectMaskCache.size <= MASK_CACHE_LIMIT) break;
     if (!oldKey.startsWith(currentPrefix)) objectMaskCache.delete(oldKey);
+  }
+}
+
+// Server-side jobs (propagation, auto pre-annotation) rewrite masks on
+// frames this cache may already hold; a cached entry wins over the server
+// in fetchFrameData, so without this the old mask stays on screen until
+// something else (e.g. Deactivate + Activate) drops it. With objectIds,
+// only those objects' entries go; without, everything does.
+function forgetCachedMasks(objectIds = null) {
+  if (objectIds === null) {
+    objectMaskCache.clear();
+    return;
+  }
+  const ids = new Set(objectIds);
+  for (const key of [...objectMaskCache.keys()]) {
+    if (ids.has(key.slice(key.indexOf(":") + 1))) objectMaskCache.delete(key);
   }
 }
 
@@ -1432,9 +1459,7 @@ async function toggleObjectActiveOnFrame(objectId) {
   state.viewHidden.delete(`${frameIndex}:${objectId}`);
   const cacheKey = `${frameIndex}:${objectId}`;
   if (inactive) {
-    const image = await loadImage(
-      `/api/v1/projects/${projectId}/frames/${frameIndex}/objects/${objectId}/mask.png`
-    );
+    const image = await loadMaskImage(frameIndex, objectId);
     const binary = blankBinaryCanvas();
     binary.getContext("2d").drawImage(image, 0, 0);
     cacheMask(cacheKey, binary);
@@ -2376,6 +2401,8 @@ async function startPropagation() {
       notifyPropagationDone(record.status === "succeeded", message);
     }
     notified = true; // a failed frame reload below isn't a failed run
+    // Even a failed/cancelled/paused run may have written some frames.
+    forgetCachedMasks(objectIds);
     await loadFrame(state.currentFrame);
   } catch (error) {
     const message = `Propagation request failed: ${error.detail || error.message}`;
@@ -2517,6 +2544,7 @@ async function init() {
       // Auto pre-annotation creates objects server-side, so both the object
       // list and the frame's masks are stale once it finishes.
       reloadFrame: async (frameIndex) => {
+        forgetCachedMasks();
         await loadLabelsAndObjects();
         await loadFrame(frameIndex);
       },
