@@ -219,7 +219,7 @@ server is stopped.
 ### Version
 
 <!-- x-release-please-start-version -->
-The version is defined once, in `pyproject.toml` (currently `1.1.0`).
+The version is defined once, in `pyproject.toml` (currently `1.1.1`).
 <!-- x-release-please-end -->
 VISTLabel reads it from the checkout's `pyproject.toml` (outside a source
 checkout, from the installed package metadata), so the version follows a

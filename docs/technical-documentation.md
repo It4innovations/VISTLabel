@@ -1,11 +1,11 @@
 # VISTLabel – Technical Documentation
 
-**Document purpose:** describes the design and working principles of VISTLabel 1.1.0 – architecture, modules, data model and on-disk format, REST API, model backend interface, propagation algorithm, export formats, configuration, security design and the rationale behind the main design decisions. <!-- x-release-please-version -->
+**Document purpose:** describes the design and working principles of VISTLabel 1.1.1 – architecture, modules, data model and on-disk format, REST API, model backend interface, propagation algorithm, export formats, configuration, security design and the rationale behind the main design decisions. <!-- x-release-please-version -->
 
 | | |
 | --- | --- |
 | Software | VISTLabel – Video Instance Segmentation, Tracking and Labeling |
-| Version | 1.1.0 <!-- x-release-please-version --> |
+| Version | 1.1.1 <!-- x-release-please-version --> |
 | Source | <https://github.com/It4innovations/VISTLabel> |
 
 All statements refer to the released source code in `src/vistlabel/` (paths below are relative to it unless stated otherwise). Requirement identifiers (FR-…, NFR-…) refer to [functional-requirements.md](functional-requirements.md).

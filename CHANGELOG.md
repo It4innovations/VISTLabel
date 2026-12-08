@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/It4innovations/VISTLabel/compare/v1.1.0...v1.1.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* refresh masks rewritten by propagation on already visited frames ([0a3c9cd](https://github.com/It4innovations/VISTLabel/commit/0a3c9cd838f7a2bdfa443469417e18fc3a0caddd))
+
 ## 1.1.0 (2026-12-03)
 
 ### Features
