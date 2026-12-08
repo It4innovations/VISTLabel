@@ -234,9 +234,9 @@ def test_restore_undoes_deleting_an_object(
     project_id, ids = _project_with_classes(api_client)
     before = [_frame_objects(api_client, project_id, i) for i in (0, 1)]
 
-    # tube is its class's only object, so the class leaves with it.
+    # Classes stay listed without objects: tube's class is kept.
     _delete_object(api_client, project_id, ids["tube"])
-    assert _labels(api_client, project_id) == [(0, "qr"), (2, "hand")]
+    assert _labels(api_client, project_id) == [(0, "qr"), (1, "tube"), (2, "hand")]
     assert ids["tube"] not in _frame_objects(api_client, project_id, 0)["objects"]
 
     response = _restore(api_client, project_id, ids["tube"])
@@ -290,7 +290,9 @@ def test_restore_gives_a_new_id_to_a_class_whose_id_was_taken(
 ) -> None:
     project_id, ids = _project_with_classes(api_client)
     _delete_object(api_client, project_id, ids["tube"])
-    # A class made after the delete takes the freed label_id 1.
+    # The now empty class is deleted, and a class made after that takes the
+    # freed label_id 1.
+    assert api_client.delete(f"/api/v1/projects/{project_id}/labels/1").status_code == 200
     labels = api_client.get(f"/api/v1/projects/{project_id}/labels").json()["labels"]
     api_client.put(
         f"/api/v1/projects/{project_id}/labels",

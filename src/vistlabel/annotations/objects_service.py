@@ -17,14 +17,22 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import numpy as np
+
 from vistlabel.annotations.errors import (
     ObjectExistsError,
     ObjectLockedError,
     ObjectNotFoundError,
     RevisionConflictError,
 )
-from vistlabel.annotations.frames_service import apply_frame_annotation
-from vistlabel.domain.frames import FrameAnnotation, FrameObjectAnnotation
+from vistlabel.annotations.frames_service import (
+    apply_frame_annotation,
+    get_frame_annotation,
+    save_frame_annotation,
+)
+from vistlabel.annotations.mask_ops import union_masks
+from vistlabel.annotations.occlusion import compute_occlusion_state
+from vistlabel.domain.frames import FrameAnnotation, FrameObjectAnnotation, OcclusionEdge
 from vistlabel.domain.labels import LabelDefinition
 from vistlabel.domain.objects import (
     AnnotationMode,
@@ -41,6 +49,7 @@ from vistlabel.persistence.paths import (
     deleted_objects_dir,
     objects_json_path,
 )
+from vistlabel.persistence.rle import count_connected_components, decode_mask, encode_mask
 
 #: Kept deleted objects older than this are pruned on the next delete. Undo
 #: only reaches deletes made since the page was opened, so this is plenty.
@@ -486,3 +495,149 @@ def rename_class_objects(project_dir: Path, label_id: int, name: str) -> int:
             ],
         )
     return len(renamed)
+
+
+# -- merge objects / split a mask ----------------------------------------------
+
+
+class ObjectMergeError(ValueError):
+    """Objects that cannot be merged, or a mask that does not split."""
+
+
+def mask_entry(
+    object_id: str,
+    label_id: int,
+    mask: np.ndarray,
+    source: str,
+    *,
+    template: FrameObjectAnnotation | None = None,
+) -> FrameObjectAnnotation:
+    """A frame entry for an edited mask: topology-derived fields recomputed,
+    marked manually modified (like a brush stroke)."""
+    component_count = count_connected_components(mask)
+    changes: dict[str, object] = {
+        "object_id": object_id,
+        "label_id": label_id,
+        "visible_mask_rle": encode_mask(mask),
+        "connected_component_count": component_count,
+        "occlusion_state": compute_occlusion_state(component_count),
+        "source": source,
+        "manually_modified": True,
+        "review_reasons": [],
+    }
+    if template is not None:
+        return template.model_copy(update=changes)
+    return FrameObjectAnnotation.model_validate(changes)
+
+
+def _merge_frame(
+    frame: FrameAnnotation, target_id: str, label_id: int, source_ids: set[str]
+) -> FrameAnnotation:
+    merging = {target_id, *source_ids}
+    involved = [o for o in frame.objects if o.object_id in merging]
+    objects = [o for o in frame.objects if o.object_id not in merging]
+    if involved:
+        merged = union_masks([decode_mask(o.visible_mask_rle) for o in involved])
+        template = next((o for o in involved if o.object_id == target_id), involved[0])
+        objects.append(mask_entry(target_id, label_id, merged, "manual_merge", template=template))
+    inactive = [
+        o
+        for o in frame.inactive_objects
+        if o.object_id not in source_ids and not (involved and o.object_id == target_id)
+    ]
+    edges: list[OcclusionEdge] = []
+    for edge in frame.occlusion_edges:
+        occluder = target_id if edge.occluder_object_id in source_ids else edge.occluder_object_id
+        occluded = target_id if edge.occluded_object_id in source_ids else edge.occluded_object_id
+        moved = edge.model_copy(
+            update={"occluder_object_id": occluder, "occluded_object_id": occluded}
+        )
+        if occluder != occluded and moved not in edges:
+            edges.append(moved)
+    return frame.model_copy(
+        update={"objects": objects, "inactive_objects": inactive, "occlusion_edges": edges}
+    )
+
+
+def merge_objects(
+    project_dir: Path, object_ids: Sequence[str], expected_revision: int
+) -> tuple[ObjectRecord, int]:
+    """Merge objects of one class into the first: on every frame their masks
+    become one mask of the first object, and the others leave the project.
+    Returns ``(the merged object, frames changed)``. Frames go first, as in
+    :func:`delete_object`: repeating an interrupted merge finishes it."""
+    ids = list(dict.fromkeys(object_ids))
+    if len(ids) < 2:
+        raise ObjectMergeError("select at least two objects to merge")
+    objects_file = get_objects(project_dir)
+    if objects_file.revision != expected_revision:
+        raise RevisionConflictError("objects.json", expected_revision, objects_file.revision)
+    by_id = {o.object_id: o for o in objects_file.objects}
+    for object_id in ids:
+        if object_id not in by_id:
+            raise ObjectNotFoundError(object_id)
+    target = by_id[ids[0]]
+    if any(by_id[object_id].label_id != target.label_id for object_id in ids[1:]):
+        raise ObjectMergeError("only objects of the same class can be merged")
+    source_ids = set(ids[1:])
+
+    frames_changed = 0
+    for path in annotated_frame_paths(project_dir):
+        frame = load_model_migrated(path, FrameAnnotation, "frame_annotation")
+        if not _references(frame, source_ids):
+            continue
+        apply_frame_annotation(
+            project_dir,
+            frame.frame_index,
+            frame.timestamp_seconds,
+            lambda current: _merge_frame(current, target.object_id, target.label_id, source_ids),
+        )
+        frames_changed += 1
+    _save_objects(
+        project_dir,
+        objects_file,
+        [o for o in objects_file.objects if o.object_id not in source_ids],
+    )
+    return target, frames_changed
+
+
+def split_frame_object(
+    project_dir: Path,
+    frame_index: int,
+    timestamp_seconds: float,
+    expected_frame_revision: int,
+    object_id: str,
+    parts: Callable[[np.ndarray], list[np.ndarray]],
+) -> tuple[FrameAnnotation, list[ObjectRecord]]:
+    """Split one object's mask on one frame: the largest part stays with the
+    object, every other part becomes a new object of the same class (on this
+    frame only). ``parts`` turns the mask into its parts, largest first.
+    Raises :class:`ObjectMergeError` when the mask does not fall apart."""
+    current = get_frame_annotation(project_dir, frame_index, timestamp_seconds)
+    if current.revision != expected_frame_revision:
+        raise RevisionConflictError(
+            f"frame {frame_index}", expected_frame_revision, current.revision
+        )
+    entry = next((o for o in current.objects if o.object_id == object_id), None)
+    record = next((o for o in get_objects(project_dir).objects if o.object_id == object_id), None)
+    if entry is None or record is None:
+        raise ObjectNotFoundError(object_id)
+    pieces = parts(decode_mask(entry.visible_mask_rle))
+    if len(pieces) < 2:
+        raise ObjectMergeError("the mask did not fall apart -- draw the cut across the whole mask")
+
+    created = [create_object(project_dir, record.label_id, record.label_name) for _ in pieces[1:]]
+
+    def _mutate(frame: FrameAnnotation) -> FrameAnnotation:
+        objects = [o for o in frame.objects if o.object_id != object_id]
+        objects.append(
+            mask_entry(object_id, entry.label_id, pieces[0], "manual_split", template=entry)
+        )
+        for new_record, piece in zip(created, pieces[1:], strict=True):
+            objects.append(mask_entry(new_record.object_id, entry.label_id, piece, "manual_split"))
+        return frame.model_copy(update={"objects": objects})
+
+    updated = save_frame_annotation(
+        project_dir, frame_index, timestamp_seconds, expected_frame_revision, _mutate
+    )
+    return updated, created
