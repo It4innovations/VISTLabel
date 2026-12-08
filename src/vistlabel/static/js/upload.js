@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
  * SPDX-License-Identifier: MIT */
-// Project creation (MP4, dataset ZIP or a downloaded VISTLabel project) with
+// Project creation (videos and images with their classes, dataset ZIP or a
+// downloaded VISTLabel project) with
 // upload progress, cancellation and an unload guard, plus the project-list
 // search filter, the create-project modal, the
 // per-card status picker and the export dialog trigger.
@@ -12,10 +13,12 @@ const assetQuery = new URL(import.meta.url).search;
 const [
   { openExportDialog }, { setUpThemeToggle },
   { apiFetch, setUpLogout, redirectToLogin, CSRF_HEADER, CSRF_HEADER_VALUE },
+  { setUpClassEditor },
 ] = await Promise.all([
   import(`./exports.js${assetQuery}`),
   import(`./theme.js${assetQuery}`),
   import(`./session.js${assetQuery}`),
+  import(`./class-editor.js${assetQuery}`),
 ]);
 
 setUpThemeToggle("theme-toggle");
@@ -294,7 +297,7 @@ if (metricsModal) {
 // Resolution and frame-rate choices are applied server-side as one re-encode
 // before frame indexing. Only the options actually chosen are sent; omitting
 // them keeps the video as uploaded.
-const fileInput = document.getElementById("video_file");
+const fileInput = document.getElementById("media_files");
 const fileInfo = document.getElementById("video-file-info");
 const resolutionSelect = document.getElementById("import-resolution");
 const customSizeField = document.getElementById("import-custom-size-field");
@@ -336,19 +339,28 @@ function importOptionEntries() {
   return entries;
 }
 
-// Show the picked file's native size so "fit within" choices are informed.
-// Browsers expose neither the frame rate nor, for codecs they cannot play
-// (often HEVC), the size -- the hint then simply stays hidden.
+const IMAGE_FILE = /\.(jpe?g|png|bmp|tiff?|webp)$/i;
+
+// Show what was picked, and the first video's native size so "fit within"
+// choices are informed. Browsers expose neither the frame rate nor, for
+// codecs they cannot play (often HEVC), the size.
 function describeSelectedFile() {
   fileInfo.hidden = true;
-  const file = fileInput.files && fileInput.files[0];
+  const files = Array.from(fileInput.files || []);
+  if (!files.length) return;
+  const images = files.filter((file) => IMAGE_FILE.test(file.name)).length;
+  const videos = files.length - images;
+  const summary = `${videos} video${videos === 1 ? "" : "s"}, ${images} image${images === 1 ? "" : "s"}`;
+  fileInfo.textContent = summary;
+  fileInfo.hidden = false;
+  const file = files.find((entry) => !IMAGE_FILE.test(entry.name));
   if (!file) return;
   const probe = document.createElement("video");
   const url = URL.createObjectURL(file);
   probe.preload = "metadata";
   probe.addEventListener("loadedmetadata", () => {
     if (probe.videoWidth && probe.videoHeight) {
-      fileInfo.textContent =
+      fileInfo.textContent = `${summary} · first video ` +
         `${probe.videoWidth}×${probe.videoHeight} · ${probe.duration.toFixed(1)} s`;
       fileInfo.hidden = false;
       if (!maxWidthInput.value && !maxHeightInput.value) {
@@ -368,6 +380,18 @@ if (resolutionSelect) {
   fileInput.addEventListener("change", describeSelectedFile);
   syncImportFields();
 }
+
+// --------------------------------------------------------------- classes
+
+// How many classes, their names and colors -- set when the project is
+// created, like in Segmenta. Sent as JSON in the "classes" field.
+const classEditor = document.getElementById("class-count")
+  ? setUpClassEditor({
+    countInput: document.getElementById("class-count"),
+    rowsContainer: document.getElementById("class-editor-rows"),
+    addButton: document.getElementById("class-add-button"),
+  })
+  : null;
 
 // ---------------------------------------------------------------- source
 
@@ -480,6 +504,13 @@ form.addEventListener("submit", (event) => {
   errorParagraph.textContent = "";
   const source = currentSource();
   const dataset = source === "dataset";
+  if (source === "video" && classEditor) {
+    const problem = classEditor.validate();
+    if (problem) {
+      errorParagraph.textContent = problem;
+      return;
+    }
+  }
 
   const xhr = new XMLHttpRequest();
   activeXhr = xhr;
@@ -504,7 +535,7 @@ form.addEventListener("submit", (event) => {
     progressLabel.textContent = {
       dataset: "Building the video from the dataset on the server...",
       project: "Unpacking and checking the project on the server...",
-    }[source] || "Processing video on the server...";
+    }[source] || "Building the project video from the files on the server...";
   });
 
   xhr.addEventListener("load", () => {
@@ -552,7 +583,7 @@ form.addEventListener("submit", (event) => {
   };
 
   const endpoints = {
-    video: "/api/v1/projects",
+    video: "/api/v1/projects/import-media",
     dataset: "/api/v1/projects/import-dataset",
     project: "/api/v1/projects/import-project",
   };
@@ -563,6 +594,7 @@ form.addEventListener("submit", (event) => {
     for (const [name, value] of importOptionEntries()) {
       formData.append(name, value);
     }
+    if (classEditor) formData.append("classes", JSON.stringify(classEditor.collect()));
   }
   xhr.send(formData);
 });
