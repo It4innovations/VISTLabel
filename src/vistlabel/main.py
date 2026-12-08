@@ -24,6 +24,7 @@ from vistlabel.api.exports import router as exports_router
 from vistlabel.api.frame_annotations import router as frame_annotations_router
 from vistlabel.api.health import router as health_router
 from vistlabel.api.help import router as help_router
+from vistlabel.api.media_imports import router as media_imports_router
 from vistlabel.api.objects import router as objects_router
 from vistlabel.api.pages import router as pages_router
 from vistlabel.api.project_archives import router as project_archives_router
@@ -88,6 +89,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     # Before projects_router, so /projects/import-dataset and
     # /projects/import-project are never read as a project_id.
     app.include_router(dataset_imports_router)
+    app.include_router(media_imports_router)
     app.include_router(project_archives_router)
     app.include_router(projects_router)
     app.include_router(frame_annotations_router)

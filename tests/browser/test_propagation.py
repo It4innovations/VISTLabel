@@ -10,6 +10,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
+from tests.browser.workspace_helpers import add_class, mask_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -24,23 +25,15 @@ def test_propagate_button_tracks_the_seeded_object_forward(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
 
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
-
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    add_class(page, "pipette")
+    mask_object(page)
 
     # tiny_test_video.mp4 has 10 frames; the end-frame field defaults to
     # the last one.
     expect(page.locator("#propagation-end-frame")).to_have_value("9")
     page.click("#propagate-button")
 
-    expect(page.locator("#status-line")).to_contain_text(
-        "Propagation complete", timeout=20_000
-    )
+    expect(page.locator("#status-line")).to_contain_text("Propagation complete", timeout=20_000)
     expect(page.locator("#propagate-button")).to_be_enabled()
     expect(page.locator("#cancel-propagation-button")).to_be_disabled()
 
@@ -57,25 +50,15 @@ def test_repropagating_refetches_masks_of_frames_already_shown(
 ) -> None:
     """A frame visited after one run keeps its masks in the page's cache;
     a second run rewrites them server-side, so showing the frame again must
-    fetch the new mask instead of drawing the cached old one (which used to
-    stay on screen until Deactivate + Activate)."""
+    fetch the new mask instead of drawing the cached old one."""
     project_id = create_project_via_requests(live_server_url, "repropagate test")
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    add_class(page, "pipette")
+    mask_object(page)
 
     def run_propagation() -> None:
-        # The click disables the button before returning; it is enabled
-        # again once the run ends and the current frame has reloaded. The
-        # status line alone could still show the previous run's result.
         page.click("#propagate-button")
         expect(page.locator("#propagate-button")).to_be_enabled(timeout=20_000)
         expect(page.locator("#status-line")).to_contain_text("Propagation complete")
@@ -109,27 +92,14 @@ def test_propagate_covers_active_objects_and_skips_deactivated_ones(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
 
-    # Two objects, each seeded and saved on frame 0. createObject selects
-    # the new object, so each canvas click prompts for the just-created one.
-    page.fill("#new-object-label", "glove")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 15, "y": 15})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
-
-    page.fill("#new-object-label", "tube")
-    page.click("#add-object-button")
+    # Two objects, each masked and saved on frame 0.
+    add_class(page, "glove")
+    mask_object(page, 15, 15)
+    add_class(page, "tube")
+    mask_object(page, 45, 45)
     expect(page.locator("#object-list li")).to_have_count(2)
-    page.locator("#frame-canvas").click(position={"x": 45, "y": 45})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
 
-    objects = httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/objects").json()[
-        "objects"
-    ]
+    objects = httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/objects").json()["objects"]
     object_id_by_label = {o["label_name"]: o["object_id"] for o in objects}
 
     glove_item = page.locator("#object-list li", has_text="glove")
@@ -139,9 +109,7 @@ def test_propagate_covers_active_objects_and_skips_deactivated_ones(
     )
 
     page.click("#propagate-button")
-    expect(page.locator("#status-line")).to_contain_text(
-        "Propagation complete", timeout=20_000
-    )
+    expect(page.locator("#status-line")).to_contain_text("Propagation complete", timeout=20_000)
 
     annotation = httpx.get(
         f"{live_server_url}/api/v1/projects/{project_id}/frames/9/annotations"
@@ -210,18 +178,11 @@ def test_finished_propagation_chimes_and_notifies_when_the_tab_is_unfocused(
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     expect(page.locator("#propagation-notify")).to_be_checked()
 
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    add_class(page, "pipette")
+    mask_object(page)
 
     page.click("#propagate-button")
-    expect(page.locator("#status-line")).to_contain_text(
-        "Propagation complete", timeout=20_000
-    )
+    expect(page.locator("#status-line")).to_contain_text("Propagation complete", timeout=20_000)
 
     notices = page.evaluate("window.__notices")
     assert notices == [
@@ -236,3 +197,56 @@ def test_finished_propagation_chimes_and_notifies_when_the_tab_is_unfocused(
     expect(page.locator("#propagate-button")).to_be_enabled(timeout=20_000)
     assert len(page.evaluate("window.__notices")) == 1
     assert page.evaluate("window.__chimeNotes") == 3
+
+
+def test_delete_removes_a_locked_propagated_mask_from_one_frame_only(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    project_id = create_project_via_requests(live_server_url, "propagate lock test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    add_class(page, "pipette")
+    mask_object(page)
+
+    page.click("#propagate-button")
+    expect(page.locator("#status-line")).to_have_text("Propagation complete", timeout=20_000)
+    # A run doesn't lock its objects.
+    objects_url = f"{live_server_url}/api/v1/projects/{project_id}/objects"
+    objects = httpx.get(objects_url).json()
+    assert [o["locked"] for o in objects["objects"]] == [False]
+
+    object_id = objects["objects"][0]["object_id"]
+    httpx.patch(
+        f"{objects_url}/{object_id}",
+        json={"expected_revision": objects["revision"], "locked": True},
+    ).raise_for_status()
+    page.reload()
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+
+    def objects_on(frame: int) -> int:
+        url = f"{live_server_url}/api/v1/projects/{project_id}/frames/{frame}/annotations"
+        return len(httpx.get(url).json()["objects"])
+
+    # On the last frame, Delete takes the locked mask off that frame only.
+    page.fill("#frame-number-input", "9")
+    page.locator("#frame-number-input").press("Enter")
+    expect(page.locator("#frame-slider")).to_have_value("9", timeout=10_000)
+    page.locator("#frame-canvas").click(position={"x": 5, "y": 60}, button="middle")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.keyboard.press("Delete")
+    expect(page.locator("#status-line")).to_contain_text("from frame 9 only", timeout=10_000)
+    assert objects_on(9) == 0
+    assert objects_on(8) == 1
+    assert (
+        len(httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/objects").json()["objects"])
+        == 1
+    )
+
+    # "Remove here" in the list does the same on another frame.
+    page.fill("#frame-number-input", "5")
+    page.locator("#frame-number-input").press("Enter")
+    expect(page.locator("#frame-slider")).to_have_value("5", timeout=10_000)
+    page.locator("#object-list li .object-remove-here").click()
+    expect(page.locator("#status-line")).to_contain_text("from frame 5 only", timeout=10_000)
+    assert objects_on(5) == 0
+    assert objects_on(4) == 1

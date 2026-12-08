@@ -32,34 +32,70 @@
       "description": "Redo"
     },
     {
-      "id": "tool.point_positive",
-      "keys": "P / 1",
+      "id": "tool.segment",
+      "keys": "S",
       "scope": "workspace",
-      "description": "Positive point tool"
+      "description": "Segment tool: left click masks an object of the active class, right click removes an area; each click is saved at once"
     },
     {
-      "id": "tool.point_negative",
-      "keys": "N / 2",
+      "id": "tool.select",
+      "keys": "V",
       "scope": "workspace",
-      "description": "Negative point tool"
+      "description": "Select tool: click a mask to select it"
     },
     {
       "id": "tool.brush",
-      "keys": "B / 3",
+      "keys": "B",
       "scope": "workspace",
-      "description": "Brush tool"
+      "description": "Brush tool (with nothing selected, a stroke starts a new object of the active class)"
     },
     {
       "id": "tool.eraser",
-      "keys": "E / 4",
+      "keys": "E",
       "scope": "workspace",
       "description": "Eraser tool"
     },
     {
       "id": "tool.axis_hint",
-      "keys": "A / 5",
+      "keys": "A",
       "scope": "workspace",
       "description": "Axis hint tool"
+    },
+    {
+      "id": "tool.cut",
+      "keys": "X",
+      "scope": "workspace",
+      "description": "Cut tool: drag a line across a mask to cut it into separate objects"
+    },
+    {
+      "id": "class.select",
+      "keys": "1 – 9",
+      "scope": "workspace",
+      "description": "Make the 1st – 9th class active (new masks get it)"
+    },
+    {
+      "id": "object.finish",
+      "keys": "Enter",
+      "scope": "workspace",
+      "description": "Finish the object being clicked; the next click starts a new one"
+    },
+    {
+      "id": "object.deselect",
+      "keys": "Esc",
+      "scope": "workspace",
+      "description": "Finish the object being clicked, else cancel a cut or axis hint, else clear the selection"
+    },
+    {
+      "id": "object.merge",
+      "keys": "J",
+      "scope": "workspace",
+      "description": "Merge the selected objects of one class into one, on every frame"
+    },
+    {
+      "id": "object.delete",
+      "keys": "Delete",
+      "scope": "workspace",
+      "description": "Delete the selected objects (Undo brings them back); a locked object only loses its mask on this frame"
     },
     {
       "id": "object.hide",
@@ -86,10 +122,28 @@
       "description": "Mark the current frame reviewed"
     },
     {
-      "id": "point.add_component",
+      "id": "point.positive",
+      "keys": "Left click",
+      "scope": "canvas",
+      "description": "With the segment tool: positive point (this belongs to the object)"
+    },
+    {
+      "id": "point.negative",
+      "keys": "Right click",
+      "scope": "canvas",
+      "description": "With the segment tool, while clicking an object: negative point (this does not belong to the object)"
+    },
+    {
+      "id": "mask.class_menu",
+      "keys": "Right click on a mask",
+      "scope": "canvas",
+      "description": "Choose the object's class from the project's classes (with the select or cut tool, or the segment tool when no object is being clicked)"
+    },
+    {
+      "id": "select.add",
       "keys": "Shift+Click",
       "scope": "canvas",
-      "description": "With a point tool: add a separate visible part to the selected object's mask"
+      "description": "With the select tool or in the object list: add an object to the selection"
     },
     {
       "id": "brush.erase",
@@ -113,7 +167,7 @@
       "id": "text.confirm",
       "keys": "Enter",
       "scope": "text field",
-      "description": "In the object name box: create the object. In a class name box: rename the class. In the description box: find in this frame"
+      "description": "In the new class box: add the class. In a class name box: rename the class. In the description box: find in this frame"
     },
     {
       "id": "edit.cancel",

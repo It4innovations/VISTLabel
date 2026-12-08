@@ -3,13 +3,18 @@
 
 """Logical-object management endpoints (creation, relabeling,
 activation/deactivation, deletion of objects and restoring them for
-Undo), and the whole-class versions the Class order list uses: rename,
-merge, delete."""
+Undo, merging objects of one class, splitting or cutting a mask), and the
+whole-class versions the class list uses: rename/recolor, merge, delete.
+
+Classes are defined with the project and stay in the list until deleted,
+even while no object uses them."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import re
+from typing import Literal
 
+import numpy as np
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
@@ -19,18 +24,23 @@ from vistlabel.annotations.errors import (
     ObjectNotFoundError,
     RevisionConflictError,
 )
+from vistlabel.annotations.mask_ops import cut_mask, split_components
 from vistlabel.annotations.objects_service import (
+    ObjectMergeError,
     create_object,
     delete_class_objects,
     delete_object,
     get_objects,
+    merge_objects,
     move_class_objects,
     read_deleted_objects,
     rename_class_objects,
     restore_objects,
+    split_frame_object,
     update_object,
 )
-from vistlabel.api.deps import require_project_with_video
+from vistlabel.api.deps import require_frame_index, require_project_with_video
+from vistlabel.domain.frames import FrameAnnotation
 from vistlabel.domain.labels import LabelDefinition, LabelsFile
 from vistlabel.domain.objects import DeletedObject, GeometryHint, ObjectRecord, ObjectsFile
 
@@ -56,7 +66,40 @@ class UpdateObjectRequest(BaseModel):
 
 
 class RenameLabelRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    """Rename and/or recolor a class."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    #: ``#rrggbb``; the class's masks are drawn in it.
+    color: str | None = None
+
+
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+class MergeObjectsRequest(BaseModel):
+    expected_revision: int
+    #: The first object stays; the others are merged into it, on every frame.
+    object_ids: list[str] = Field(min_length=2, max_length=1000)
+
+
+class MergeObjectsResult(BaseModel):
+    object: ObjectRecord
+    merged_object_ids: list[str]
+    frame_count: int
+
+
+class SplitMaskRequest(BaseModel):
+    expected_revision: int
+    #: ``components``: every separate part becomes an object; ``cut``: cut the
+    #: mask along ``line`` (frame pixels) first.
+    mode: Literal["components", "cut"] = "components"
+    line: list[tuple[float, float]] | None = None
+    thickness: int = Field(default=3, ge=1, le=200)
+
+
+class SplitMaskResult(BaseModel):
+    frame: FrameAnnotation
+    new_objects: list[ObjectRecord]
 
 
 class MergeLabelRequest(BaseModel):
@@ -99,7 +142,6 @@ def patch_object(
     project_id: str, object_id: str, payload: UpdateObjectRequest, request: Request
 ) -> ObjectRecord:
     _project, pdir, _timestamps = require_project_with_video(request, project_id)
-    previous_label_id = _label_id_of(pdir, object_id)
     try:
         updated = update_object(
             pdir,
@@ -116,8 +158,6 @@ def patch_object(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ObjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if previous_label_id is not None and updated.label_id != previous_label_id:
-        _drop_label_if_unused(request, project_id, pdir, previous_label_id)
     return updated
 
 
@@ -126,7 +166,6 @@ def delete_object_endpoint(
     project_id: str, object_id: str, expected_revision: int, request: Request
 ) -> Response:
     _project, pdir, _timestamps = require_project_with_video(request, project_id)
-    label_id = _label_id_of(pdir, object_id)
     labels = request.app.state.project_store.get_labels(project_id).labels
     try:
         delete_object(pdir, object_id, expected_revision, labels=labels)
@@ -134,8 +173,6 @@ def delete_object_endpoint(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ObjectNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if label_id is not None:
-        _drop_label_if_unused(request, project_id, pdir, label_id)
     return Response(status_code=204)
 
 
@@ -196,22 +233,32 @@ def _labels_for_restore(
 def rename_label(
     project_id: str, label_id: int, payload: RenameLabelRequest, request: Request
 ) -> ClassChangeResult:
-    """Rename a class. Renaming it to another class's name would leave two
-    classes with one name, so that is refused -- merge into it instead."""
+    """Rename and/or recolor a class. Renaming it to another class's name
+    would leave two classes with one name, so that is refused -- merge into
+    it instead."""
     _project, pdir, _timestamps = require_project_with_video(request, project_id)
     labels = _labels_with(request, project_id, label_id)
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(status_code=422, detail="the class name is empty")
-    if any(label.name == name and label.label_id != label_id for label in labels):
-        raise HTTPException(
-            status_code=409, detail=f'a class named "{name}" already exists; merge into it instead'
-        )
-    renamed = rename_class_objects(pdir, label_id, name)
+    changes: dict[str, object] = {}
+    renamed = 0
+    if payload.color is not None:
+        if not _HEX_COLOR.fullmatch(payload.color):
+            raise HTTPException(status_code=422, detail="color must look like #rrggbb")
+        changes["color"] = payload.color.lower()
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="the class name is empty")
+        if any(label.name == name and label.label_id != label_id for label in labels):
+            raise HTTPException(
+                status_code=409,
+                detail=f'a class named "{name}" already exists; merge into it instead',
+            )
+        renamed = rename_class_objects(pdir, label_id, name)
+        changes["name"] = name
     updated = request.app.state.project_store.set_labels(
         project_id,
         [
-            label.model_copy(update={"name": name}) if label.label_id == label_id else label
+            label.model_copy(update=changes) if label.label_id == label_id else label
             for label in labels
         ],
     )
@@ -270,19 +317,60 @@ def _drop_label(
     )
 
 
-def _label_id_of(pdir: Path, object_id: str) -> int | None:
-    return next((o.label_id for o in get_objects(pdir).objects if o.object_id == object_id), None)
+@router.post("/{project_id}/objects/merge")
+def merge_objects_endpoint(
+    project_id: str, payload: MergeObjectsRequest, request: Request
+) -> MergeObjectsResult:
+    """Merge segments of one class into one object: on every frame the masks
+    of ``object_ids`` become one mask of the first, and the others leave the
+    project."""
+    _project, pdir, _timestamps = require_project_with_video(request, project_id)
+    try:
+        merged, frames = merge_objects(pdir, payload.object_ids, payload.expected_revision)
+    except RevisionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ObjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ObjectMergeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return MergeObjectsResult(
+        object=merged,
+        merged_object_ids=[i for i in dict.fromkeys(payload.object_ids) if i != merged.object_id],
+        frame_count=frames,
+    )
 
 
-def _drop_label_if_unused(request: Request, project_id: str, pdir: Path, label_id: int) -> None:
-    """A class is listed (and exported) only while some object has it: once
-    its last object is deleted or relabeled, it leaves labels.json and the
-    classes after it move up one number. Other unused labels, e.g. names an
-    imported dataset declared but never used, are left alone."""
-    if any(o.label_id == label_id for o in get_objects(pdir).objects):
-        return
-    store = request.app.state.project_store
-    labels = store.get_labels(project_id).labels
-    kept = [label for label in labels if label.label_id != label_id]
-    if len(kept) != len(labels):
-        store.set_labels(project_id, kept)
+@router.post("/{project_id}/frames/{frame_index}/objects/{object_id}/split")
+def split_object_mask(
+    project_id: str,
+    frame_index: int,
+    object_id: str,
+    payload: SplitMaskRequest,
+    request: Request,
+) -> SplitMaskResult:
+    """Split an object's mask on this frame into its separate parts, or cut it
+    along a drawn line. The largest part stays with the object; each other
+    part becomes a new object of the same class."""
+    _project, pdir, timestamps = require_project_with_video(request, project_id)
+    timestamp = require_frame_index(frame_index, timestamps)
+    if payload.mode == "cut":
+        line = payload.line or []
+        if len(line) < 2:
+            raise HTTPException(status_code=422, detail="a cut needs a line of at least two points")
+        thickness = payload.thickness
+
+        def parts(mask: np.ndarray) -> list[np.ndarray]:
+            return cut_mask(mask, line, thickness)
+    else:
+        parts = split_components
+    try:
+        frame, created = split_frame_object(
+            pdir, frame_index, timestamp, payload.expected_revision, object_id, parts
+        )
+    except RevisionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ObjectNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ObjectMergeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return SplitMaskResult(frame=frame, new_objects=created)

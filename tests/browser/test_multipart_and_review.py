@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
+from tests.browser.workspace_helpers import add_class, mask_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -21,8 +22,8 @@ def test_axis_hint_can_be_drawn_and_saved(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    add_class(page, "pipette")
+    mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
 
     page.click('[data-tool="axis_hint"]')
@@ -49,8 +50,8 @@ def test_axis_hint_can_be_deleted(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    add_class(page, "pipette")
+    mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
     delete_button = page.locator("#delete-axis-hint-button")
     expect(delete_button).to_be_disabled()
@@ -85,14 +86,11 @@ def test_mark_occluder_records_an_occlusion_edge(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
 
-    # Object names are free text (the ontology grows on first use), so type
-    # them rather than picking from a fixed list. First object (pipette) ends
-    # up selected; create a second (glove) to act as the occluder.
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
-    page.fill("#new-object-label", "glove")
-    page.click("#add-object-button")
+    # Two masked objects: pipette, then glove to act as the occluder.
+    add_class(page, "pipette")
+    mask_object(page, 15, 15)
+    add_class(page, "glove")
+    mask_object(page, 45, 45)
     expect(page.locator("#object-list li")).to_have_count(2)
 
     # Re-select the first (pipette) object as the occluded one.
