@@ -521,20 +521,29 @@ arrow keys move the slider then.
 | `→` | workspace | Next frame |
 | `Ctrl+Z` | workspace | Undo the last brush or eraser stroke, or bring back a deleted object or class |
 | `Ctrl+Y` | workspace | Redo |
-| `P / 1` | workspace | Positive point tool |
-| `N / 2` | workspace | Negative point tool |
-| `B / 3` | workspace | Brush tool |
-| `E / 4` | workspace | Eraser tool |
-| `A / 5` | workspace | Axis hint tool |
+| `S` | workspace | Segment tool: left click masks an object of the active class, right click removes an area; each click is saved at once |
+| `V` | workspace | Select tool: click a mask to select it |
+| `B` | workspace | Brush tool (with nothing selected, a stroke starts a new object of the active class) |
+| `E` | workspace | Eraser tool |
+| `A` | workspace | Axis hint tool |
+| `X` | workspace | Cut tool: drag a line across a mask to cut it into separate objects |
+| `1 – 9` | workspace | Make the 1st – 9th class active (new masks get it) |
+| `Enter` | workspace | Finish the object being clicked; the next click starts a new one |
+| `Esc` | workspace | Finish the object being clicked, else cancel a cut or axis hint, else clear the selection |
+| `J` | workspace | Merge the selected objects of one class into one, on every frame |
+| `Delete` | workspace | Delete the selected objects (Undo brings them back); a locked object only loses its mask on this frame |
 | `H` | workspace | Hide / show the selected object's mask on this frame (view only, still exported) |
 | `D` | workspace | Deactivate / activate the selected object on this frame (leaves it out of the export) |
 | `Shift+D` | workspace | Deactivate every object on this frame; when none is active, activate them all again |
 | `R` | workspace | Mark the current frame reviewed |
-| `Shift+Click` | canvas | With a point tool: add a separate visible part to the selected object's mask |
+| `Left click` | canvas | With the segment tool: positive point (this belongs to the object) |
+| `Right click` | canvas | With the segment tool, while clicking an object: negative point (this does not belong to the object) |
+| `Right click on a mask` | canvas | Choose the object's class from the project's classes (with the select or cut tool, or the segment tool when no object is being clicked) |
+| `Shift+Click` | canvas | With the select tool or in the object list: add an object to the selection |
 | `Right-drag` | canvas | With the brush: erase instead of paint |
 | `Ctrl+Wheel` | canvas | Zoom around the pointer |
 | `Shift+Wheel` | canvas | Change the brush / eraser radius |
-| `Enter` | text field | In the object name box: create the object. In a class name box: rename the class. In the description box: find in this frame |
+| `Enter` | text field | In the new class box: add the class. In a class name box: rename the class. In the description box: find in this frame |
 | `Esc` | text field | Cancel a class rename, class change or merge |
 | `Esc` | dialogs | Close the open dialog |
 <!-- shortcuts:end -->

@@ -11,6 +11,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
+from tests.browser.workspace_helpers import add_class, mask_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -27,16 +28,12 @@ def _frame(live_server_url: str, project_id: str, frame_index: int = 0) -> dict:
 def _open_with_one_object(page: Page, live_server_url: str, project_id: str) -> None:
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
+    add_class(page, "pipette")
 
 
 def _accept_mask(page: Page) -> None:
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    mask_object(page)
+    expect(page.locator("#object-list li")).to_have_count(1)
 
 
 _CANVAS_PIXELS = """() => {
@@ -53,9 +50,8 @@ def test_deactivate_then_activate_restores_the_mask_on_this_frame(
     project_id = create_project_via_requests(live_server_url, "browser deactivate test")
     _open_with_one_object(page, live_server_url, project_id)
     item = page.locator("#object-list li")
-    # Nothing to deactivate or hide until the object has a mask on this frame.
-    expect(item.locator(".object-activation")).to_have_count(0)
-    expect(item.locator(".object-visibility")).to_have_count(0)
+    # No object until a click masks one.
+    expect(item).to_have_count(0)
 
     _accept_mask(page)
     saved_mask = _frame(live_server_url, project_id)["objects"][0]["visible_mask_rle"]
@@ -86,14 +82,10 @@ def test_shift_d_deactivates_and_activates_every_object_on_the_frame(
     project_id = create_project_via_requests(live_server_url, "browser deactivate all test")
     _open_with_one_object(page, live_server_url, project_id)
     _accept_mask(page)
-    page.fill("#new-object-label", "tube")
-    page.click("#add-object-button")
+    add_class(page, "tube")
+    mask_object(page, 60, 40)
     items = page.locator("#object-list li")
     expect(items).to_have_count(2)
-    page.locator("#frame-canvas").click(position={"x": 60, "y": 40})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
     saved = _frame(live_server_url, project_id)["objects"]
     masks = {o["object_id"]: o["visible_mask_rle"] for o in saved}
     assert len(masks) == 2
