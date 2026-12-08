@@ -29,7 +29,7 @@ def test_create_project_via_file_picker_and_see_it_listed(
 
     page.click("#create-project-button")
     page.fill("#project_name", "browser upload test")
-    page.set_input_files("#video_file", str(TINY_TEST_VIDEO))
+    page.set_input_files("#media_files", str(TINY_TEST_VIDEO))
     page.click("#submit-button")
 
     # Successful upload reloads the page with the new project listed.
@@ -48,7 +48,7 @@ def test_invalid_file_shows_an_error_without_leaving_the_page(
     page.goto(live_server_url)
     page.click("#create-project-button")
     page.fill("#project_name", "bad upload test")
-    page.set_input_files("#video_file", str(bad_file))
+    page.set_input_files("#media_files", str(bad_file))
     page.click("#submit-button")
 
     expect(page.locator("#upload-error")).to_contain_text("Upload failed", timeout=10_000)
@@ -61,7 +61,7 @@ def test_import_options_downscale_and_thin_frames(
     page.goto(live_server_url)
     page.click("#create-project-button")
     page.fill("#project_name", "import options test")
-    page.set_input_files("#video_file", str(TINY_TEST_VIDEO))
+    page.set_input_files("#media_files", str(TINY_TEST_VIDEO))
 
     expect(page.locator("#import-custom-size-field")).to_be_hidden()
     page.select_option("#import-resolution", "custom")

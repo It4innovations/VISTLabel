@@ -178,7 +178,7 @@
       {% else %}
       <div class="lv-empty">
         <h2>No projects yet</h2>
-        <p>Create a project and upload an MP4 to start annotating.</p>
+        <p>Create a project and upload videos or images to start annotating.</p>
       </div>
       {% endif %}
     </section>
@@ -210,7 +210,7 @@
           <div class="lv-field">
             <label class="lv-label" for="create-source">Source</label>
             <select id="create-source" class="lv-select" style="width: 100%">
-              <option value="video" selected>MP4 video</option>
+              <option value="video" selected>Videos and images</option>
               <option value="dataset">COCO or YOLO dataset (.zip)</option>
               <option value="project">VISTLabel project (.vistlabel.zip)</option>
             </select>
@@ -218,9 +218,30 @@
 
           <div id="video-source-fields">
           <div class="lv-field lv-file">
-            <label class="lv-label" for="video_file">MP4 video</label>
-            <input type="file" id="video_file" name="video_file" accept=".mp4" required />
+            <label class="lv-label" for="media_files">Videos and images</label>
+            <input
+              type="file"
+              id="media_files"
+              name="files"
+              multiple
+              accept="video/*,image/*,.mp4,.mov,.avi,.mkv,.webm,.m4v,.jpg,.jpeg,.png,.bmp,.tif,.tiff,.webp"
+              required
+            />
             <p class="lv-hint" id="video-file-info" hidden></p>
+            <p class="lv-hint">
+              Any mix of videos and single frames, in the order they should play. Every file
+              is fitted to the first one's size; a video adds its frames, an image one frame.
+            </p>
+          </div>
+
+          <div class="lv-field" id="class-editor-field">
+            <div class="lv-class-editor-head">
+              <label class="lv-label" for="class-count">Classes</label>
+              <input type="number" id="class-count" class="lv-input" min="1" max="99" value="2" aria-label="Number of classes" />
+            </div>
+            <div id="class-editor-rows" class="lv-class-editor-rows"></div>
+            <button type="button" class="lv-btn" id="class-add-button">+ Add class</button>
+            <p class="lv-hint">The order is the class number in exports (YOLO and COCO). Classes can be changed later in the workspace.</p>
           </div>
 
           <div class="lv-field">
@@ -228,6 +249,7 @@
             <select id="import-resolution" class="lv-select" style="width: 100%">
               <option value="native" selected>Native</option>
               <option value="1920x1080">1920&times;1080</option>
+              <option value="1280x720">1280&times;720</option>
               <option value="custom">Custom</option>
             </select>
           </div>
@@ -264,7 +286,13 @@
           <div class="lv-field" id="import-target-fps-field" hidden>
             <label class="lv-label" for="import-target-fps">Frames per second</label>
             <input type="number" id="import-target-fps" class="lv-input" min="0.1" max="240" step="any" value="10" style="width: 100%" />
-            <p class="lv-hint">Must not exceed the video's own frame rate.</p>
+            <p class="lv-hint">Must not exceed the video's own frame rate. Only for a single video.</p>
+          </div>
+
+          <div class="lv-field">
+            <label class="lv-label" for="image-frame-rate">Playback frames per second (images only)</label>
+            <input type="number" id="image-frame-rate" name="image_frame_rate" class="lv-input" min="0.1" max="240" step="any" value="10" style="width: 100%" />
+            <p class="lv-hint">With a video among the files, its own frame rate is used.</p>
           </div>
           </div>
 
