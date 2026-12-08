@@ -52,6 +52,52 @@ def test_propagate_button_tracks_the_seeded_object_forward(
     assert len(annotation["objects"]) == 1
 
 
+def test_repropagating_refetches_masks_of_frames_already_shown(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """A frame visited after one run keeps its masks in the page's cache;
+    a second run rewrites them server-side, so showing the frame again must
+    fetch the new mask instead of drawing the cached old one (which used to
+    stay on screen until Deactivate + Activate)."""
+    project_id = create_project_via_requests(live_server_url, "repropagate test")
+
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+
+    page.fill("#new-object-label", "pipette")
+    page.click("#add-object-button")
+    expect(page.locator("#object-list li")).to_have_count(1)
+    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
+    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
+    page.click("#accept-candidate-button")
+    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+
+    def run_propagation() -> None:
+        # The click disables the button before returning; it is enabled
+        # again once the run ends and the current frame has reloaded. The
+        # status line alone could still show the previous run's result.
+        page.click("#propagate-button")
+        expect(page.locator("#propagate-button")).to_be_enabled(timeout=20_000)
+        expect(page.locator("#status-line")).to_contain_text("Propagation complete")
+
+    def is_frame_1_mask(request) -> bool:
+        return "/frames/1/objects/" in request.url and request.url.endswith("/mask.png")
+
+    def show_frame(index: int) -> None:
+        page.fill("#frame-number-input", str(index))
+        page.locator("#frame-number-input").press("Enter")
+
+    run_propagation()
+    with page.expect_request(is_frame_1_mask):
+        show_frame(1)
+    show_frame(0)
+    expect(page.locator("#object-list li")).to_have_count(1)
+
+    run_propagation()
+    with page.expect_request(is_frame_1_mask, timeout=10_000):
+        show_frame(1)
+
+
 def test_propagate_covers_active_objects_and_skips_deactivated_ones(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
