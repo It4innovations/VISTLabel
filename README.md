@@ -267,7 +267,7 @@ that doesn't exceed it:
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 pip install -e ".[gpu]"                                 # leaves torch alone
 python -c "import torch; print(torch.randn(8, device='cuda').sum())"
-export HF_TOKEN=hf_...                                  # gated repository (sam3)
+export HF_TOKEN=hf_...                                  # gated repository
 python scripts/download_models.py --model sam21-base-plus
 python scripts/download_models.py --model sam3
 ```
