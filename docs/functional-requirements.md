@@ -18,7 +18,7 @@ The requirements below are reconstructed from the released source code, configur
 
 Training an instance-segmentation or object-detection model on video requires pixel masks of each object instance on many frames. Drawing these by hand is slow. VISTLabel is a local, browser-operated tool that lets an annotator:
 
-1. turn a video (or an existing COCO/YOLO image dataset) into a project,
+1. turn videos and images (or an existing COCO/YOLO image dataset) into a project with its classes,
 2. outline each object instance on a key frame with model-assisted prompts (SAM 2.1 / SAM 3) and correct the result with a brush and an eraser,
 3. let a video segmentation model carry ("propagate") the masks through the remaining frames,
 4. review the frames the propagation marks as doubtful, and
@@ -29,7 +29,7 @@ Training an instance-segmentation or object-detection model on video requires pi
 In scope:
 
 - a single-machine web application (FastAPI server + browser UI) storing everything on the local filesystem;
-- one video per project; any number of projects per workspace;
+- one video per project (uploaded videos and images are combined into it); any number of projects per workspace;
 - one user account per installation, with browser sessions;
 - optional GPU model backends (SAM 2.1, SAM 3, YOLO + SAM) and a deterministic CPU test backend (`fake`), off unless `runtime.enable_fake_backend` is set.
 
@@ -80,20 +80,22 @@ The core workflow connecting the use cases:
 | --- | --- | --- | --- | --- |
 | UC-01 | Set up the installation | Administrator | Install into a virtual environment, copy `config/app.example.yaml` to `config/app.yaml`, run `vistlabel auth set-password`, start `vistlabel serve`. | FR-AUTH-01..03, FR-SYS-05 |
 | UC-02 | Sign in / sign out | Annotator | Open the address, get redirected to `/login`, enter credentials, return to the requested page; **Sign out** ends the session. | FR-AUTH-04..10 |
-| UC-03 | Create a project from an MP4 | Annotator | **Create project** → name, MP4 file, optional resolution and frame options → upload with progress → project card appears. | FR-PRJ-01..10 |
+| UC-03 | Create a project from videos and images | Annotator | **Create project** → name, one or more videos and images, classes (count, names, colors), optional resolution and frame options → upload with progress → project card appears. | FR-PRJ-01..10, -15, -16 |
 | UC-04 | Create a project from a COCO/YOLO ZIP | Annotator | **Create project** → source "COCO or YOLO dataset" → ZIP, format, frame rate, optional thinning → import report. | FR-IMP-01..07 |
-| UC-05 | Define objects and classes | Annotator | Type an object name → **+ New**; rename, merge, reorder, lock, delete (with undo). | FR-OBJ-01..10 |
-| UC-06 | Segment an object with point prompts | Annotator | Select object → positive/negative clicks → candidate → **Accept candidate**. | FR-SEG-01..06 |
+| UC-05 | Define objects and classes | Annotator | **Classes**: add, rename, recolor, reorder, merge, delete; **Add** next to a class creates a selected object of it; change class, lock, delete (with undo). | FR-OBJ-01..11, -15 |
+| UC-06 | Segment an object with point prompts | Annotator | Select or **Add** an object → tool 2: left clicks add, right clicks remove → mask → **Confirm Mask** (Enter), or **Refuse Mask** (Esc). | FR-SEG-01..06 |
 | UC-07 | Find objects by text (SAM 3) | Annotator | Type a description → **Find in this frame** → pick a match → confirm class → **Accept as new object**. | FR-SEG-07..08 |
 | UC-08 | Automatic pre-annotation (YOLO + SAM) | Annotator | **Auto** → list of frames → background job creates objects and masks. | FR-SEG-09..10 |
-| UC-09 | Correct a mask with brush/eraser | Annotator | Brush or eraser strokes; each stroke is saved on release; undo/redo. | FR-BRU-01..05 |
-| UC-10 | Annotate an occluded object | Annotator | Shift+click adds a separate visible part. | FR-OCC-01..04 |
+| UC-09 | Correct a mask with brush/eraser | Annotator | Tool 3: left-drag paints, right-drag erases; each stroke is saved on release; undo/redo. | FR-BRU-01..05 |
+| UC-10 | Annotate an occluded object | Annotator | A positive point on every visible part before **Confirm Mask**; the brush adds a part to a saved mask. | FR-OCC-01..04 |
 | UC-11 | Propagate masks through the video | Annotator | Enter the end frame (**⇤** / **⇥** fill in the first / last) → **Run** → progress → **Propagation complete**; pause/resume/cancel in **Runs**. | FR-PRP-01..12 |
 | UC-12 | Review doubtful frames | Annotator | **Queue** tab → jump to frame → fix → **Solved**; or mark all annotated frames reviewed. | FR-REV-01..07 |
 | UC-13 | Assign train/val splits | Annotator | **Splits** tab → add ranges → **Save splits**. | FR-SPL-01..04 |
 | UC-14 | Export a dataset | Annotator | **Export** → frames, annotation type, layout, image format, negatives, multi-part policy → **Start export** → **Download ZIP**. | FR-EXP-01..14 |
 | UC-15 | Check system status | Annotator / Administrator | **System status** dialog or `GET /api/v1/health`, `/models`, `/metrics`; CLI diagnostics. | FR-SYS-01..06 |
 | UC-16 | Recover after a crash or restart | System / Administrator | On start-up, leftover staging directories are removed, running jobs marked failed and running propagation runs marked *interrupted*; the annotator resumes or cancels them explicitly. | FR-PRP-08..09, NFR-05 |
+| UC-17 | Add videos or images to a project | Annotator | **Add data** → files, optional "keep every n-th video frame" → frames appended after the last one. | FR-PRJ-17 |
+| UC-18 | Merge, split or cut objects | Annotator | Select objects (tool 1, Shift+click) → right click: **Split into parts** / **Merge**, or **J**; tool 4 cuts a mask along a drawn line; **Undo** reverts each. | FR-OBJ-12..15 |
 
 ---
 
@@ -105,7 +107,7 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
-| FR-PRJ-01 | The system shall create a project and upload its MP4 video in one combined `multipart/form-data` request (`POST /api/v1/projects` with `project_name` and `video_file`). There is no separate "attach video" path. | M |
+| FR-PRJ-01 | The system shall create a project and upload its media in one combined `multipart/form-data` request: `POST /api/v1/projects/import-media` (`project_name`, one or more `files`, optional `classes`), which the UI uses, or `POST /api/v1/projects` with a single MP4 (`video_file`). There is no separate "attach video" path. | M |
 | FR-PRJ-02 | The upload shall be streamed to `source/video.mp4.part` in chunks (`upload.chunk_size_mb`, default 8 MB) while computing its SHA-256, never holding the whole file in memory. | M |
 | FR-PRJ-03 | The system shall refuse an upload larger than `upload.maximum_file_size_gb` (default 50 GB) or when the workspace volume has less free space than `upload.minimum_free_disk_space_gb` (default 20 GB). | M |
 | FR-PRJ-04 | The video shall be validated with `ffprobe` (decodable video stream, width/height, pixel format, duration, usable frame rate) – the file name, extension and client MIME type are never trusted. | M |
@@ -119,6 +121,9 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 | FR-PRJ-12 | The annotator shall be able to set a project status label (`new`, `in_progress`, `done`, `archived`); `pending` is machine-owned (video not yet finalised) and cannot be set through the API. | S |
 | FR-PRJ-13 | A project shall be deletable after the user types its name to confirm; deletion closes the project's backend sessions. | S |
 | FR-PRJ-14 | The workspace shall remember per project the last opened frame, the selected object and the selected backend (`ui_state`). | S |
+| FR-PRJ-15 | Several uploaded files – videos (MP4, MOV, AVI, MKV, WebM, M4V, MPEG) and images (JPG, PNG, BMP, TIFF, WebP) in any mix – shall be combined, in upload order, into the one project video: every item is fitted onto the first item's size (keeping its aspect ratio, centred on black; the first item fitted into the optional maximum width × height), a video contributes its frames 0, n, 2n, … and an image one frame. The playback rate is the first video's rate divided by n, or `image_frame_rate` (default 10) for images only. A target frame rate applies only to a single video. A single video alone takes the FR-PRJ-04..08 path. | S |
+| FR-PRJ-16 | The project's classes (names, colors, order) shall be settable when it is created (`classes`, a JSON list of `{name, color}`); the order is the exported class id, names must be unique and missing colors come from a fixed palette. | S |
+| FR-PRJ-17 | The annotator shall be able to append videos and images to an existing project (`POST /api/v1/projects/{p}/media`, optional `keep_every_nth`): the new frames follow the last frame, fitted onto the project's frame size; existing frame indices, masks, review states and splits stay unchanged. It is refused (HTTP 409) while a job of the project is pending or running, and closes the project's backend sessions. | S |
 
 ### 4.2 COCO / YOLO dataset import (FR-IMP)
 
@@ -136,26 +141,30 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
-| FR-OBJ-01 | The annotator shall create an object by typing a name; the name is its class. A new class is registered in `labels.json` on first use (projects start with an empty ontology); existing names are suggested while typing. | M |
+| FR-OBJ-01 | The annotator shall add classes in the workspace's **Classes** list (or when creating the project, FR-PRJ-16) and create an object with **Add** next to its class; the new object is selected for segmenting. A class stays in `labels.json` even when no object uses it. | M |
 | FR-OBJ-02 | A class's `label_id` shall be its stable identity; its *position* in the class list shall be its exported class id, so reordering (↑/↓) renumbers future exports without rewriting any annotation. | M |
 | FR-OBJ-03 | Renaming a class shall rename it for all its objects; renaming it to an existing class name offers a merge. | S |
 | FR-OBJ-04 | Merging shall move every object (on every frame) of one class into another class. | S |
 | FR-OBJ-05 | Deleting a class shall delete all its objects and their masks on every frame after confirmation; a class with a locked object cannot be deleted. | S |
-| FR-OBJ-06 | Changing an object's class shall relabel the object on every frame. A class no other object uses leaves the class list. | S |
-| FR-OBJ-07 | A locked object shall not be deletable (alone or with its class) until unlocked; editing, hiding and deactivating remain possible. | S |
+| FR-OBJ-06 | Changing the class of an object, or of every selected object at once (object menu or **Class ▾**), shall relabel it on every frame; the old class stays in the class list. | S |
+| FR-OBJ-07 | A locked object shall not be deletable (alone or with its class) until unlocked; editing and deactivating remain possible. | S |
 | FR-OBJ-08 | Deleting an object (or a class) shall be undoable: the record, its masks on every frame and its class position are kept in `annotations/deleted_objects/` (retention 7 days) and restored by `POST …/objects/restore`. | S |
 | FR-OBJ-09 | Per frame, an object shall be deactivatable/activatable: the mask moves to `inactive_objects` (not exported, not rendered, not queued; a propagation run over the frame replaces it unless `overwrite_manual_masks` is false) and is restored exactly on activation. | M |
-| FR-OBJ-10 | Per frame, an object's mask shall be hideable in the view only (still saved and exported). | S |
+| FR-OBJ-10 | Each class shall have a color, settable in the class list (`PATCH …/labels/{label_id}` with `color`), in which its objects' masks are drawn. (The view-only per-frame **Hide** of earlier versions was removed.) | S |
 | FR-OBJ-11 | An optional elongated-axis hint (polyline) shall be storable per object as metadata; it never changes the mask. | S |
+| FR-OBJ-12 | Objects of one class shall be mergeable into the first selected one (`POST …/objects/merge`): on every frame their masks become one mask of that object and the others leave the project. | S |
+| FR-OBJ-13 | An object's mask on one frame shall be splittable into its separate parts, or cut along a drawn polyline (`POST …/frames/{i}/objects/{o}/split`, `mode` = `components` / `cut`): the largest part stays with the object, every other part (≥ 25 px) becomes a new object of the same class on that frame only; a mask that does not fall apart is refused (HTTP 422). | S |
+| FR-OBJ-14 | A merge, split or cut shall be undoable: the masks of the objects involved before the edit, the removed records and the created ids are kept in `annotations/undo/<undo_id>.json` (retention 7 days) and restored by `POST …/edits/{undo_id}/undo`; the undo is refused (HTTP 409) once those objects have changed since, checked by a digest of every frame the edit touched. | S |
+| FR-OBJ-15 | With the select tool, a click on a mask shall select its object and Shift+click add it to the selection; a right click shall open an object menu offering **Split into parts** (one selected object with several parts), **Merge** (two or more selected objects of one class) and the classes to move every selected object to. | S |
 
 ### 4.4 Model-assisted segmentation (FR-SEG)
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
 | FR-SEG-01 | The annotator shall select the segmentation backend in the workspace header. Every backend is always listed; a backend that is disabled, not installed or misconfigured is shown unavailable **with the exact reason** and is never silently replaced by another model. | M |
-| FR-SEG-02 | Positive and negative point prompts (and optionally a box) on a frame shall return a **candidate** mask with score and part count (`POST …/segment`). | M |
-| FR-SEG-03 | Repeated clicks shall refine the same candidate; **Clear points** discards it. | M |
-| FR-SEG-04 | Nothing shall be stored until the annotator accepts the candidate, which saves it as the object's mask on that frame. | M |
+| FR-SEG-02 | Positive (left click) and negative (right click) point prompts (and optionally a box) on a frame shall return a **candidate** mask with score and part count (`POST …/segment`). | M |
+| FR-SEG-03 | Repeated clicks shall refine the same candidate; **Refuse Mask** (Esc) discards it, and so does moving to another frame or object. | M |
+| FR-SEG-04 | Nothing shall be stored until the annotator clicks **Confirm Mask** (Enter), which saves the candidate as the object's mask on that frame, replacing the previous one, and keeps the object selected. A propagation is refused while a candidate waits. | M |
 | FR-SEG-05 | A backend asked for an operation it does not support shall answer with a typed capability error (HTTP 4xx with reason); UI controls the selected backend cannot serve are disabled with an explanatory tooltip. | M |
 | FR-SEG-06 | Backend video sessions shall be reused per (project, backend) and bounded by an LRU cache (`tracking.max_open_backend_sessions`, default 4). | S |
 | FR-SEG-07 | With SAM 3, a text description shall return the matching instances on the current frame as proposals (`POST …/segment-concept`), without creating any annotation. | S |
@@ -167,18 +176,18 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
-| FR-BRU-01 | The annotator shall paint onto (brush) or remove from (eraser, or right-drag with the brush) the selected object's mask with an adjustable radius. | M |
+| FR-BRU-01 | The annotator shall paint onto (left-drag) or erase from (right-drag) the selected object's mask with the brush / eraser tool and an adjustable radius. | M |
 | FR-BRU-02 | Each stroke shall be saved on mouse release (autosave; there is no Save button) through `PATCH …/frames/{i}/annotations` with an optimistic revision; a stale revision is rejected with HTTP 409. | M |
 | FR-BRU-03 | Masks shall travel from the browser as lossless PNG (base64), be checked for exact frame size and strictly binary values, and be stored as COCO compressed RLE. | M |
 | FR-BRU-04 | A brush- or eraser-edited mask shall be marked `manually_modified = true`. | M |
-| FR-BRU-05 | Undo/redo shall revert/re-apply strokes on the same object and frame, and restore deleted objects or classes while the page is open. | S |
+| FR-BRU-05 | Undo/redo shall revert/re-apply strokes on the same object and frame, merges, splits and cuts (FR-OBJ-14), and restore deleted objects or classes while the page is open. | S |
 
 ### 4.6 Multi-part objects and occlusion (FR-OCC)
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
 | FR-OCC-01 | One object shall be able to have a visible mask with several disconnected parts and still be one instance. | M |
-| FR-OCC-02 | Shift+click with a point tool shall add a separate visible part to the saved mask (the saved mask is sent as `previous_mask_png_base64` and unioned with the new prompt). | M |
+| FR-OCC-02 | Every visible part shall be markable in one prompt session: positive points on several parts give one candidate with several parts; the brush adds a part to a saved mask. (`POST …/segment` also accepts the saved mask as `previous_mask_png_base64` to union with the prompt; the UI does not use it.) | M |
 | FR-OCC-03 | The occlusion state shall be derived from the mask topology on every save, never set by the client: 0 parts → `fully_occluded`, 1 → `visible`, ≥ 2 → `partially_occluded`. | M |
 | FR-OCC-04 | Export shall handle multi-part masks explicitly (see FR-EXP-07); the canonical mask is never modified. | M |
 
@@ -286,7 +295,7 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 | NFR-09 | Responsiveness | Model inference and video decoding shall not block the web server. | Long work in `JobManager` threads; upload finalisation in `asyncio.to_thread`; job progress writes throttled to every 0.5 s. |
 | NFR-10 | Licensing | Source under MIT; third-party models not redistributed. | `LICENSE` (MIT, © 2026 IT4Innovations, VSB-TUO); SPDX headers in all 176 Python, 8 JS, 2 CSS and 11 HTML files; checkpoints git-ignored; Ultralytics (AGPL-3.0) imported only by the optional `yolo_sam` backend; IT4I logo excluded from MIT. |
 | NFR-11 | Maintainability | Code shall pass static checks and an automated test suite. | `ruff` (E, F, I, UP, B), `mypy` with `disallow_untyped_defs`, pytest suite of 505 tests in unit, integration, model-contract and browser layers. |
-| NFR-12 | Usability | Keyboard-driven annotation, layout-independent shortcuts, help in the app. | Shortcut registry with 20 entries; number keys by physical key (work on Czech layout); in-app user guide. |
+| NFR-12 | Usability | Keyboard-driven annotation, layout-independent shortcuts, help in the app. | Shortcut registry (`static/help/shortcuts.json`); tools on the number keys 1–5 by physical key (work on Czech layout and the keypad); in-app user guide. |
 
 ---
 
@@ -299,7 +308,7 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 5. **Model checkpoints are supplied by the administrator** and are subject to their own licences (SAM 2.1: Apache-2.0; SAM 3: Meta SAM License, gated; YOLO: the administrator's own trained checkpoint – a generic pretrained YOLO is never loaded).
 6. **SAM 3, not SAM 3.1.** The `sam3` backend runs `facebook/sam3` via `transformers`, because SAM 3.1 has no transformers integration.
 7. **Plain HTTP.** Deployments beyond localhost need an SSH tunnel or a TLS reverse proxy with `security.secure_cookies: true`.
-8. **Configuration keys without effect in 1.0.0.** `upload.allowed_extensions`, `tracking.checkpoint_after_chunk`, `models.sam3.require_startup_diagnostic` and `models.yolo_sam.detection_stride_frames` are defined in the settings schema but not referenced by the application code (checkpointing after each chunk always happens; the file picker filters `.mp4`, and the server validates content with ffprobe instead of the extension). The project directories `prompts/frames`, `tracking/checkpoints` and `cache/model_sessions` are created but not written to.
+8. **Configuration keys without effect in 1.0.0.** `upload.allowed_extensions`, `tracking.checkpoint_after_chunk`, `models.sam3.require_startup_diagnostic` and `models.yolo_sam.detection_stride_frames` are defined in the settings schema but not referenced by the application code (checkpointing after each chunk always happens; the file pickers filter by file type; the server validates a video's content with ffprobe and tells videos from images by their extension when combining several files). The project directories `prompts/frames`, `tracking/checkpoints` and `cache/model_sessions` are created but not written to.
 9. **The `fake` backend is a test double**, not an annotation model: a point prompt yields a 4-px-radius disk, and propagation shifts the mask 2 px per frame.
 
 ---
@@ -317,12 +326,14 @@ Module paths are relative to `src/vistlabel/`; test paths relative to `tests/`. 
 | FR-PRJ-09 | `video/frames.py`, `api/projects.py` (`get_frame`, `get_frame_thumbnail`) | `unit/test_video_frames.py`, `integration/test_projects_api.py` (`test_get_frame_*`) |
 | FR-PRJ-11, -12, -14 | `projects/store.py`, `annotations/frames_service.py` (`count_frame_progress`), `api/projects.py` (`patch_project`), `templates/index.html` | `integration/test_project_progress.py`, `integration/test_projects_api.py` (`test_status_*`), `integration/test_project_store.py` |
 | FR-PRJ-13 | `projects/store.py` (`delete`), `persistence/safety.py`, `segmentation/sessions.py` | `integration/test_security_path_traversal.py`, `unit/test_path_traversal_safety.py` |
+| FR-PRJ-15..17 | `api/media_imports.py`, `video/compose.py`, `static/js/upload.js`, `static/js/class-editor.js` | `integration/test_media_and_mask_ops_api.py` (`test_videos_and_images_become_one_project_with_its_classes`, `test_images_only_and_a_bad_file`, `test_adding_data_appends_frames_and_keeps_masks`), B `browser/test_upload.py`, B `browser/test_click_masking_and_mask_tools.py::test_add_data_appends_frames` |
 | FR-IMP-01..07 | `api/dataset_imports.py`, `imports/archive.py`, `imports/coco_reader.py`, `imports/yolo_reader.py`, `imports/service.py` | `unit/test_dataset_import.py`, `integration/test_dataset_import_api.py` |
-| FR-OBJ-01..07, -11 | `api/objects.py`, `api/projects.py` (labels), `annotations/objects_service.py`, `domain/labels.py`, `domain/objects.py` | `integration/test_class_operations_api.py`, `integration/test_annotation_workflow.py` (`test_object_lifecycle_*`, `test_locked_object_*`, `test_a_class_leaves_the_list_with_its_last_object`), `integration/test_multipart_and_review.py::test_geometry_hint_*`, B `browser/test_annotation.py`, B `browser/test_multipart_and_review.py` (axis hint) |
+| FR-OBJ-01..07, -10, -11 | `api/objects.py`, `api/projects.py` (labels), `annotations/objects_service.py`, `domain/labels.py`, `domain/objects.py` | `integration/test_class_operations_api.py`, `integration/test_annotation_workflow.py` (`test_object_lifecycle_*`, `test_locked_object_*`, `test_a_class_stays_in_the_list_without_objects`), `integration/test_media_and_mask_ops_api.py::test_recolor_a_class`, `integration/test_multipart_and_review.py::test_geometry_hint_*`, B `browser/test_annotation.py`, B `browser/test_click_masking_and_mask_tools.py::test_class_color_change_is_saved`, B `browser/test_multipart_and_review.py` (axis hint) |
 | FR-OBJ-08 | `annotations/objects_service.py` (`delete_object`, `restore_objects`) | `integration/test_class_operations_api.py` (`test_restore_*`) |
-| FR-OBJ-09, -10 | `api/frame_annotations.py` (`deactivate_object_id`, `activate_object_id`, `all_objects_active`), `static/js/annotation-canvas.js` | `integration/test_tracking_runs_api.py::test_object_inactive_on_a_frame_stays_inactive_when_not_overwriting`, B `browser/test_hide_on_frame.py` |
+| FR-OBJ-09 | `api/frame_annotations.py` (`deactivate_object_id`, `activate_object_id`, `all_objects_active`), `static/js/annotation-canvas.js` | `integration/test_tracking_runs_api.py::test_object_inactive_on_a_frame_stays_inactive_when_not_overwriting`, B `browser/test_hide_on_frame.py` |
+| FR-OBJ-12..15 | `api/objects.py` (`merge_objects_endpoint`, `split_object_mask`, `undo_edit_endpoint`), `annotations/objects_service.py` (`merge_objects`, `split_frame_object`, `undo_edit`), `annotations/mask_ops.py`, `static/js/annotation-canvas.js` | `integration/test_media_and_mask_ops_api.py` (`test_merge_objects_of_one_class`, `test_split_into_parts_and_cut`, `test_undo_a_merge_brings_the_objects_and_their_masks_back`, `test_undo_a_split_and_a_cut`, `test_undo_is_refused_once_the_objects_changed`), B `browser/test_click_masking_and_mask_tools.py` (`test_merge_and_split_can_be_undone_and_redone`, `test_cut_line_splits_a_mask_into_two_objects`, `test_object_menu_splits_one_object_and_merges_several`, `test_right_click_on_a_mask_picks_its_class`) |
 | FR-SEG-01, -05 | `segmentation/registry.py`, `segmentation/base.py`, `segmentation/_stub.py`, `api/health.py` | `unit/test_stub_backends.py`, `unit/test_sam21_backend_config.py`, `unit/test_sam3_backend_config.py`, `integration/test_annotation_workflow.py` (`test_segment_with_unknown_backend_returns_404`, `…unavailable_backend_returns_409`) |
-| FR-SEG-02..04 | `api/segmentation.py` (`segment`), `segmentation/fake.py`, `segmentation/sam21.py`, `segmentation/sam3.py` | `integration/test_annotation_workflow.py::test_segment_produces_a_mask_that_can_be_saved_and_read_back`, `model_contract/test_fake_backend_contract.py`, G `model_contract/test_sam21_backend_contract.py`, B `browser/test_annotation.py` |
+| FR-SEG-02..04 | `api/segmentation.py` (`segment`), `segmentation/fake.py`, `segmentation/sam21.py`, `segmentation/sam3.py` | `integration/test_annotation_workflow.py::test_segment_produces_a_mask_that_can_be_saved_and_read_back`, `model_contract/test_fake_backend_contract.py`, G `model_contract/test_sam21_backend_contract.py`, B `browser/test_annotation.py`, B `browser/test_click_masking_and_mask_tools.py` (`test_clicks_make_a_mask_that_done_saves`, `test_esc_or_moving_on_discards_a_mask_not_saved_with_done`) |
 | FR-SEG-06 | `segmentation/sessions.py` | `integration/test_propagation_api.py` (re-seed tests), `integration/test_tracking_stress.py` |
 | FR-SEG-07, -08 | `api/segmentation.py` (`segment_concept`), `segmentation/sam3.py`, `static/js/concept-search.js` | `integration/test_concept_segmentation_api.py`, B `browser/test_concept_search.py` |
 | FR-SEG-09, -10 | `api/auto_preannotate.py`, `segmentation/yolo_sam.py`, `segmentation/yolo_detector.py`, `segmentation/yolo_class_mapping.py` | `integration/test_auto_preannotate_api.py`, `unit/test_yolo_sam_orchestration.py`, `unit/test_yolo_class_mapping.py`, G `model_contract/test_yolo_sam_real.py` |
