@@ -240,7 +240,7 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | POST | `/api/v1/projects/{p}/segment` | Interactive prompt: `backend_id`, `frame_index`, `object_id`, `points[]`, `box_xyxy`, `previous_mask_png_base64` → candidate PNG, score, component count (nothing stored) |
 | POST | `/api/v1/projects/{p}/segment-concept` | SAM 3 text search on one frame → proposals (nothing stored) |
 | POST | `/api/v1/projects/{p}/auto-preannotate` | YOLO + SAM job over `frame_indices` → 202 `job_id` |
-| POST | `/api/v1/projects/{p}/propagate` | Start propagation (`backend_id`, `object_ids`, `start_frame`, `end_frame`, `direction`, `chunk_frames`, `overwrite_manual_masks`) → 202 `job_id`, `run_id` |
+| POST | `/api/v1/projects/{p}/propagate` | Start propagation (`backend_id`, `object_ids`, `start_frame`, `end_frame`, `direction`, `chunk_frames`, `overwrite_manual_masks`) → 202 `job_id`, `run_id`. Without `direction` it is `backward` when `end_frame` < `start_frame`, else `forward`; a `direction` that cannot reach `end_frame` → 422 |
 | GET | `/api/v1/projects/{p}/tracking-runs` | All run manifests |
 | GET | `/api/v1/projects/{p}/tracking-runs/{run}` | One manifest |
 | POST | `/api/v1/projects/{p}/tracking-runs/{run}/pause` | Pause a running run at the next chunk boundary |
@@ -343,6 +343,7 @@ Temporal reasons are evaluated against the previous prediction of the same objec
 | --- | --- |
 | Hand-edited or deactivated mask in the propagation range | Replaced by the propagated mask (kept only with `overwrite_manual_masks: false`); the start frame's seed is never replaced |
 | Object deactivated on the start frame | Not propagated; the request is rejected with 422 |
+| `direction` pointing away from `end_frame` (forward to an earlier frame, backward to a later one) | Rejected with 422; omitting `direction` derives it from the two frames |
 | New mask for an object that is inactive on the frame | The stale inactive entry is dropped (`_drop_superseded_inactive`) |
 | Two editors save the same frame | Second save with an old `expected_revision` → HTTP 409 |
 | Propagation vs. editor on the same frame | Propagation writes unconditionally (no revision check); the editor's next save conflicts (409) and reloads |

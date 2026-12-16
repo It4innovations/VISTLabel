@@ -487,6 +487,13 @@ body#annotation-body {
   width: 84px;
 }
 
+.lv-action-bar .lv-propagation-jump {
+  min-width: 28px;
+  padding-inline: 4px;
+  font-size: 18px;
+  line-height: 1;
+}
+
 #propagation-status,
 #occlusion-edges-summary {
   font-size: 12px;

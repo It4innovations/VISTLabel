@@ -88,7 +88,7 @@ The core workflow connecting the use cases:
 | UC-08 | Automatic pre-annotation (YOLO + SAM) | Annotator | **Auto** → list of frames → background job creates objects and masks. | FR-SEG-09..10 |
 | UC-09 | Correct a mask with brush/eraser | Annotator | Brush or eraser strokes; each stroke is saved on release; undo/redo. | FR-BRU-01..05 |
 | UC-10 | Annotate an occluded object | Annotator | Shift+click adds a separate visible part; optionally record the occluder. | FR-OCC-01..05 |
-| UC-11 | Propagate masks through the video | Annotator | Choose direction and end frame → **Run** → progress → **Propagation complete**; pause/resume/cancel in **Runs**. | FR-PRP-01..12 |
+| UC-11 | Propagate masks through the video | Annotator | Enter the end frame (**⇤** / **⇥** fill in the first / last) → **Run** → progress → **Propagation complete**; pause/resume/cancel in **Runs**. | FR-PRP-01..12 |
 | UC-12 | Review doubtful frames | Annotator | **Queue** tab → jump to frame → fix → **Solved**; or mark all annotated frames reviewed. | FR-REV-01..07 |
 | UC-13 | Assign train/val splits | Annotator | **Splits** tab → add ranges → **Save splits**. | FR-SPL-01..04 |
 | UC-14 | Export a dataset | Annotator | **Export** → frames, annotation type, layout, image format, negatives, multi-part policy → **Start export** → **Download ZIP**. | FR-EXP-01..14 |
@@ -187,7 +187,7 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
-| FR-PRP-01 | The annotator shall propagate masks from the current frame **forward** or **backward** to a chosen end frame with the selected backend (`POST …/propagate`, HTTP 202 with `job_id` and `run_id`). The UI submits every object that has a saved mask on the current frame. | M |
+| FR-PRP-01 | The annotator shall propagate masks from the current frame to a chosen end frame with the selected backend (`POST …/propagate`, HTTP 202 with `job_id` and `run_id`): **backward** when the end frame lies before the current frame, **forward** otherwise. The UI sends no direction and lets the server derive it; a `direction` given explicitly that cannot reach the end frame is rejected with HTTP 422. The UI submits every object that has a saved mask on the current frame. | M |
 | FR-PRP-02 | Propagation shall run as a background job outside the web request, bounded by `runtime.maximum_concurrent_gpu_jobs` (default 1) across all projects. | M |
 | FR-PRP-03 | Before starting, the backend session shall be re-seeded from the saved masks on the start frame; a mask that propagation did not produce (hand correction, accepted click) is a fresh seed – the backend first forgets the object. | M |
 | FR-PRP-04 | The range shall be processed in chunks of `tracking.default_chunk_frames` frames (default 200; overridable per request). Consecutive chunks share their boundary frame. | M |

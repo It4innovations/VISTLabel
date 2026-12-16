@@ -25,10 +25,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from vistlabel.annotations.frames_service import apply_frame_annotation, get_frame_annotation
 from vistlabel.annotations.objects_service import get_objects
@@ -64,6 +64,8 @@ class PropagateRequest(BaseModel):
     object_ids: list[str]
     start_frame: int
     end_frame: int
+    #: Omitted, it follows from the frames: backward when ``end_frame`` lies
+    #: before ``start_frame``, forward otherwise. Given, it must agree.
     direction: Literal["forward", "backward"] = "forward"
     #: Overrides ``tracking.default_chunk_frames`` for this run.
     chunk_frames: int | None = None
@@ -72,6 +74,15 @@ class PropagateRequest(BaseModel):
     #: them (counted in ``manual_masks_protected_count``). The start frame
     #: is the seed and is never overwritten either way.
     overwrite_manual_masks: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_direction(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("direction") is None:
+            start, end = data.get("start_frame"), data.get("end_frame")
+            if isinstance(start, int) and isinstance(end, int) and end < start:
+                return {**data, "direction": "backward"}
+        return data
 
 
 class RunJobResponse(BaseModel):

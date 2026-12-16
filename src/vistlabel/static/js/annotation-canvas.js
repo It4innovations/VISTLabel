@@ -80,6 +80,7 @@ const state = {
   strokeErases: false, // the stroke in progress removes mask, whatever the tool
   hoverPoint: null, // pointer over the frame, in frame pixels; null when off it
   propagationRunning: false,
+  propagationEndFrame: frameCount - 1, // last good value of the "Propagate to" box
   // Undo/redo history, newest last: { kind: "mask", canvas } for a brush or
   // eraser stroke on the edit mask, { kind: "deleted", objectIds, name } for
   // a deleted object or class. Strokes belong to one object on one frame and
@@ -133,8 +134,9 @@ const els = {
   occluderSelect: document.getElementById("occluder-select"),
   markOccluderButton: document.getElementById("mark-occluder-button"),
   occlusionEdgesSummary: document.getElementById("occlusion-edges-summary"),
-  propagationDirection: document.getElementById("propagation-direction"),
   propagationEndFrame: document.getElementById("propagation-end-frame"),
+  propagationFirstFrameButton: document.getElementById("propagation-first-frame-button"),
+  propagationLastFrameButton: document.getElementById("propagation-last-frame-button"),
   propagateButton: document.getElementById("propagate-button"),
   cancelPropagationButton: document.getElementById("cancel-propagation-button"),
   propagationStatus: document.getElementById("propagation-status"),
@@ -2342,8 +2344,9 @@ function setPropagationRunning(running) {
   state.propagationRunning = running;
   els.propagateButton.disabled = running || unsupportedReason("video_propagation") !== null;
   els.cancelPropagationButton.disabled = !running;
-  els.propagationDirection.disabled = running;
   els.propagationEndFrame.disabled = running;
+  els.propagationFirstFrameButton.disabled = running;
+  els.propagationLastFrameButton.disabled = running;
 }
 
 async function pollJobUntilDone(jobId) {
@@ -2369,18 +2372,10 @@ async function startPropagation() {
     setStatus("No object has a saved mask on this frame to propagate from");
     return;
   }
-  const endFrame = clampFrame(parseInt(els.propagationEndFrame.value, 10));
-  const direction = els.propagationDirection.value;
-  // The server rejects this too; catching it here keeps the run from
-  // starting at all and says what to change.
-  const wrongSide = direction === "forward"
-    ? endFrame < state.currentFrame && "before"
-    : endFrame > state.currentFrame && "after";
-  if (wrongSide) {
-    setStatus(
-      `End frame ${endFrame} is ${wrongSide} the current frame ${state.currentFrame} ` +
-      "-- change the direction or the end frame"
-    );
+  // The direction follows from the frames; the server derives it the same way.
+  const endFrame = setPropagationEndFrame(els.propagationEndFrame.valueAsNumber);
+  if (endFrame === state.currentFrame) {
+    setStatus(`Frame ${endFrame} is the current frame -- pick another frame to propagate to`);
     return;
   }
 
@@ -2396,7 +2391,6 @@ async function startPropagation() {
         object_ids: objectIds,
         start_frame: state.currentFrame,
         end_frame: endFrame,
-        direction,
       }
     );
     state.propagationJobId = jobId;
@@ -2436,10 +2430,21 @@ els.cancelPropagationButton.addEventListener("click", async () => {
   setStatus("Cancelling...");
 });
 
-els.propagationDirection.addEventListener("change", () => {
-  els.propagationEndFrame.value =
-    els.propagationDirection.value === "forward" ? String(frameCount - 1) : "0";
-});
+// Shows a whole frame number within the video in the "Propagate to" box;
+// anything else (an empty box) keeps the last good value.
+function setPropagationEndFrame(frameIndex) {
+  if (Number.isFinite(frameIndex)) state.propagationEndFrame = clampFrame(Math.trunc(frameIndex));
+  els.propagationEndFrame.value = String(state.propagationEndFrame);
+  return state.propagationEndFrame;
+}
+
+els.propagationEndFrame.addEventListener("change", () =>
+  setPropagationEndFrame(els.propagationEndFrame.valueAsNumber)
+);
+els.propagationFirstFrameButton.addEventListener("click", () => setPropagationEndFrame(0));
+els.propagationLastFrameButton.addEventListener("click", () =>
+  setPropagationEndFrame(frameCount - 1)
+);
 
 // ---------------------------------------------------------- shortcuts ----
 
@@ -2534,7 +2539,7 @@ async function init() {
   els.frameNumberInput.max = String(frameCount - 1);
   els.frameCountLabel.textContent = `/ ${frameCount}`;
   els.propagationEndFrame.max = String(frameCount - 1);
-  els.propagationEndFrame.value = String(frameCount - 1);
+  setPropagationEndFrame(frameCount - 1);
   setTool("point_positive");
 
   await loadBackends();

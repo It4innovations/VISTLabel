@@ -353,8 +353,11 @@ Propagation carries masks from the current frame through the rest of the
 video with the selected backend (SAM 2.1, SAM 3 or YOLO + SAM).
 
 1. Go to a frame where your objects have good, accepted masks.
-2. In the action bar under **Propagate**, choose **Forward** or
-   **Backward** and the frame to stop at.
+2. In the action bar, type the frame to stop at into **Propagate to:**,
+   or click **⇤** for the first frame or **⇥** for the last one. A frame
+   before the current one propagates backwards, a frame after it
+   forwards. A number outside the video is changed to its first or last
+   frame.
 3. Click **Run**.
 
 Every object that is active on the current frame is propagated, not only
