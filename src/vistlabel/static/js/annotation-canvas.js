@@ -951,8 +951,7 @@ function renderObjectList() {
 }
 
 // The server writes the new class onto the object's masks in every frame
-// (exports read it from there), and drops the old class if nothing else
-// uses it.
+// (exports read it from there). The old class stays in the class list.
 async function changeObjectClass(objectId, labelName) {
   const object = state.objects.find((o) => o.object_id === objectId);
   if (!object) return;
