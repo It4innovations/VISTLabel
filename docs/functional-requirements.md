@@ -31,7 +31,7 @@ In scope:
 - a single-machine web application (FastAPI server + browser UI) storing everything on the local filesystem;
 - one video per project; any number of projects per workspace;
 - one user account per installation, with browser sessions;
-- optional GPU model backends (SAM 2.1, SAM 3, YOLO + SAM) and an always-available deterministic CPU test backend (`fake`).
+- optional GPU model backends (SAM 2.1, SAM 3, YOLO + SAM) and a deterministic CPU test backend (`fake`), off unless `runtime.enable_fake_backend` is set.
 
 Out of scope (not implemented in 1.0.0):
 

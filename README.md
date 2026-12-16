@@ -89,8 +89,9 @@ pin and installs nothing, so use the plain `pip install -e` above.
 ## Install on macOS
 
 The application runs on macOS (verified on Apple silicon, macOS 26, Python
-3.12) with the `fake` backend; the real model backends need an NVIDIA GPU
-with CUDA, so they stay unavailable there.
+3.12) with the `fake` backend (enable it with `runtime.enable_fake_backend:
+true`); the real model backends need an NVIDIA GPU with CUDA, so they stay
+unavailable there.
 
 ```bash
 brew install python@3.12 ffmpeg
@@ -247,7 +248,7 @@ General → Allow GitHub Actions to create and approve pull requests** there.
 
 | Backend | What it does | Checkpoint |
 | --- | --- | --- |
-| `fake` | Deterministic synthetic masks for testing; always available. | none |
+| `fake` | Deterministic synthetic masks for testing; offered only with `runtime.enable_fake_backend: true`. | none |
 | `sam21` | SAM 2.1 point prompts and video propagation. | `--model sam21-base-plus` or `sam21-large` |
 | `sam3` | SAM 3 text search, plus point, box and mask prompts and video propagation through its tracker. Only one of the two models is in GPU memory at a time. | `--model sam3` (gated) |
 | `yolo_sam` | YOLO detection refined by `sam21` or `sam3` (`refiner_backend`) for automatic pre-annotation. | your own trained YOLO checkpoint + class mapping |
@@ -311,7 +312,7 @@ table.
 
 ```bash
 python -m vistlabel.diagnostics.system                  # health report as JSON
-python -m vistlabel.diagnostics.models --backend fake   # or sam21, sam3, yolo_sam
+python -m vistlabel.diagnostics.models --backend sam3   # or sam21, yolo_sam, fake
 python scripts/benchmark_sam21.py --video tests/fixtures/tiny_test_video.mp4
 ```
 

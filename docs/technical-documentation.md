@@ -14,7 +14,7 @@ All statements refer to the released source code in `src/vistlabel/` (paths belo
 
 ## 1. Overview
 
-VISTLabel is a single-process Python web application. A FastAPI server, started with `vistlabel serve`, renders a few HTML pages and exposes a JSON REST API under `/api/v1`; the browser front end is plain ES-module JavaScript served from the same process. All persistent state lives in files under one workspace directory. Model inference (SAM 2.1, SAM 3, YOLO + SAM) is pluggable behind one Python protocol and is optional; a deterministic CPU backend (`fake`) is always present.
+VISTLabel is a single-process Python web application. A FastAPI server, started with `vistlabel serve`, renders a few HTML pages and exposes a JSON REST API under `/api/v1`; the browser front end is plain ES-module JavaScript served from the same process. All persistent state lives in files under one workspace directory. Model inference (SAM 2.1, SAM 3, YOLO + SAM) is pluggable behind one Python protocol and is optional; a deterministic CPU test backend (`fake`) is registered when `runtime.enable_fake_backend` is set.
 
 | Component | Technology | Size (1.0.0) |
 | --- | --- | --- |
@@ -283,12 +283,12 @@ Rules: an unsupported operation raises `BackendCapabilityError` (never a silent 
 
 | Backend | Implementation | Availability rule | Capabilities |
 | --- | --- | --- | --- |
-| `fake` | `fake.py` – deterministic, CPU, in-memory. Point → disk of radius 4 px (positive union / negative subtract); box → rectangle; propagation shifts the mask 2 px per frame with score `max(0.5, 1 − 0.01·distance)`. Probes real video size with PyAV. | Always available | point, box, mask, propagation, multi-object, multi-part |
+| `fake` | `fake.py` – deterministic, CPU, in-memory. Point → disk of radius 4 px (positive union / negative subtract); box → rectangle; propagation shifts the mask 2 px per frame with score `max(0.5, 1 − 0.01·distance)`. Probes real video size with PyAV. | Only with `runtime.enable_fake_backend` | point, box, mask, propagation, multi-object, multi-part |
 | `sam21` | `sam21.py` – Hugging Face `transformers` `Sam2VideoModel` / `Sam2VideoProcessor`. The whole video is decoded once into a streaming session in chunks of 16 frames (only model-resolution frames are kept). Propagation via `propagate_in_video_iterator(reverse=…)`. | `models.sam21.enabled`, checkpoint directory present, `gpu` extra importable | point, box, mask, propagation, multi-object, multi-part |
 | `sam3` | `sam3.py` – `facebook/sam3` through `transformers`: `Sam3VideoModel` for text/concept search, `Sam3TrackerVideoModel` for points, boxes, masks and propagation; separate inference sessions, only one model resident on the GPU at a time. | `models.sam3.enabled`, checkpoint present, `gpu` extra | as `sam21` + text prompts |
 | `yolo_sam` | `yolo_sam.py` – orchestrator: a custom Ultralytics YOLO checkpoint proposes class-aware boxes (and optional coarse masks), the configured refiner (`sam21` or `sam3`) turns them into masks, detections are associated into objects across key frames and reconciled with SAM propagation. YOLO class index → label name via `yolo_class_mapping.json`. | `models.yolo_sam.enabled`, custom checkpoint, valid class mapping, refiner available | box, propagation, multi-object, multi-part, class-aware pre-annotation |
 
-The registry lists them in the order `sam21`, `sam3`, `yolo_sam`, `fake` (the UI order). Checkpoint SHA-256 values are computed by `checkpoints.hash_checkpoint_file` and cached by `(path, size, mtime_ns)`. Device and dtype come from `runtime.cuda_device` (`auto` → CUDA if visible) and `runtime.default_dtype` (`float16` default).
+The registry lists them in the order `sam21`, `sam3`, `yolo_sam`, `fake` (the UI order). The annotation page opens on the project's own `ui_state.selected_backend_id` while that backend is registered, else on `runtime.default_backend`, else on the first registered one. Checkpoint SHA-256 values are computed by `checkpoints.hash_checkpoint_file` and cached by `(path, size, mtime_ns)`. Device and dtype come from `runtime.cuda_device` (`auto` → CUDA if visible) and `runtime.default_dtype` (`float16` default).
 
 ### 7.3 Session cache
 
@@ -420,7 +420,8 @@ An import never replaces a project. The report says whether the project the arch
 | `runtime.cuda_device` | `auto` | Torch device for real backends |
 | `runtime.default_dtype` | `float16` | Model dtype (`bfloat16` optional) |
 | `runtime.maximum_concurrent_gpu_jobs` | 1 | Job executor workers |
-| `runtime.default_backend` | `fake` | Default backend reported by `/models` |
+| `runtime.default_backend` | `sam3` | Backend a project opens on until the operator picks one; also reported by `/models` |
+| `runtime.enable_fake_backend` | false | Register the `fake` test backend |
 | `runtime.ffmpeg_dir` | none | Directory searched for ffmpeg/ffprobe before `PATH` |
 | `models.sam21.*` | disabled | `enabled`, `variant`, `checkpoint` (HF snapshot dir), `code_revision` |
 | `models.sam3.*` | disabled | `enabled`, `variant`, `checkpoint`, `code_revision`, `require_startup_diagnostic` (not referenced) |

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import authenticated_client, create_project_with_video
+from tests.conftest import TEST_RUNTIME, authenticated_client, create_project_with_video
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
 pytestmark = pytest.mark.gpu
@@ -40,6 +40,7 @@ def sam21_api_client(tmp_path: Path) -> TestClient:
 
     settings = AppSettings(
         workspace={"root": tmp_path / "workspace"},
+        runtime=TEST_RUNTIME,
         models={"sam21": {"enabled": True, "checkpoint": str(CHECKPOINT_DIR)}},
     )
     return authenticated_client(create_app(settings))

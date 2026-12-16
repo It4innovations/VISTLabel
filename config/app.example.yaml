@@ -35,7 +35,12 @@ runtime:
   # Override to bfloat16 only after confirming the target GPU benefits.
   default_dtype: float16
   maximum_concurrent_gpu_jobs: 1
-  default_backend: fake
+  # Backend a project starts on until the operator picks another.
+  default_backend: sam3
+  # The fake backend is a test stub (propagation just slides the seed mask
+  # sideways), so it is not offered unless enabled here. Never enable it on
+  # a workstation used for real annotation.
+  enable_fake_backend: false
   # Directory containing ffmpeg/ffprobe, checked before PATH. Only needed
   # if they are installed but not on PATH.
   # ffmpeg_dir: D:\apps\ffmpeg

@@ -3,11 +3,12 @@
 
 """Backend discovery and availability status.
 
-``fake`` is always available. ``sam21``/``sam3``/``yolo_sam`` are always
-*registered*, with their adapters and capability declarations, even when
-they cannot run: a backend whose model, dependencies or configuration are
-missing reports itself unavailable rather than being omitted or silently
-swapped for a different model.
+``sam21``/``sam3``/``yolo_sam`` are always *registered*, with their
+adapters and capability declarations, even when they cannot run: a backend
+whose model, dependencies or configuration are missing reports itself
+unavailable rather than being omitted or silently swapped for a different
+model. ``fake`` is a development/testing stub, registered only when
+``runtime.enable_fake_backend`` is set.
 """
 
 from __future__ import annotations
@@ -49,9 +50,11 @@ class BackendRegistry:
 def build_registry(settings: AppSettings) -> BackendRegistry:
     """Build the registry available to the running application.
 
-    ``fake`` is always present regardless of configuration -- it has no
-    external dependency and backs the annotation editor and the backend
-    contract test suite. ``yolo_sam`` is an orchestrator: it wraps
+    ``fake`` is present only with ``runtime.enable_fake_backend`` -- it has
+    no external dependency and backs the test suites, but its propagation
+    just slides the seed mask sideways, so offering it on a production
+    workstation lets synthetic masks overwrite real annotations whenever the
+    real models are unavailable. ``yolo_sam`` is an orchestrator: it wraps
     whichever of ``sam21``/``sam3`` is configured as its refiner rather
     than owning model code of its own.
     """
@@ -66,6 +69,7 @@ def build_registry(settings: AppSettings) -> BackendRegistry:
         "sam21": sam21,
         "sam3": sam3,
         "yolo_sam": YoloSamBackend(settings.models.yolo_sam, refiner),
-        "fake": FakeBackend(),
     }
+    if settings.runtime.enable_fake_backend:
+        backends["fake"] = FakeBackend()
     return BackendRegistry(backends)

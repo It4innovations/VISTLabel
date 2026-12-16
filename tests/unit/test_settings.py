@@ -16,7 +16,8 @@ def test_defaults_load_without_a_config_file(tmp_path: Path) -> None:
 
     settings = load_settings(missing_path)
 
-    assert settings.runtime.default_backend == "fake"
+    assert settings.runtime.default_backend == "sam3"
+    assert settings.runtime.enable_fake_backend is False
     assert settings.models.sam21.enabled is False
     assert settings.models.sam3.enabled is False
     assert settings.models.yolo_sam.enabled is False

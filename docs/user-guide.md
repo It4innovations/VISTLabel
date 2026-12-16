@@ -259,7 +259,8 @@ and one for points and propagation. The first request after you switch
 between them reloads the model, so it takes noticeably longer.
 
 The Fake Backend draws simple synthetic masks. It's for testing VISTLabel
-without a GPU, not for real annotation. A backend that isn't installed or
+without a GPU, not for real annotation, so it's listed only where the
+administrator has turned it on. A backend that isn't installed or
 configured is shown disabled, with the reason. Buttons that the selected
 backend can't serve are disabled too, and their tooltip says why. Ask your
 administrator to enable a backend.

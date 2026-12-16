@@ -41,7 +41,14 @@ class RuntimeSettings(BaseModel):
     cuda_device: str = "auto"
     default_dtype: str = "float16"
     maximum_concurrent_gpu_jobs: int = 1
-    default_backend: str = "fake"
+    #: Backend a project starts on until the operator picks another.
+    default_backend: str = "sam3"
+    #: The ``fake`` backend is a development/testing stub: its "masks" are
+    #: the seed shifted 2 px per frame, never anything read from the video.
+    #: Off by default, so a workstation whose real models are unavailable
+    #: (e.g. torch missing from the venv) cannot fall back to it and write
+    #: synthetic masks into a real project.
+    enable_fake_backend: bool = False
     #: Directory containing ffmpeg/ffprobe binaries, checked before PATH.
     #: Lets a workstation with ffmpeg installed outside PATH run without a
     #: system-wide PATH edit.

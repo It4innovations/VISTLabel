@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from vistlabel.projects.errors import ProjectNotFoundError
+from vistlabel.segmentation.registry import BackendRegistry
 from vistlabel.version import version_label
 
 router = APIRouter(tags=["pages"])
@@ -52,8 +53,30 @@ def annotation_workspace(project_id: str, request: Request) -> HTMLResponse:
         raise HTTPException(status_code=409, detail="project has no finalized video yet")
     return templates.TemplateResponse(
         request, "annotation.html",
-        {"project": project, "asset_version": asset_version()},
+        {
+            "project": project,
+            "selected_backend_id": initial_backend_id(
+                request.app.state.registry,
+                project.ui_state.selected_backend_id,
+                request.app.state.settings.runtime.default_backend,
+            ),
+            "asset_version": asset_version(),
+        },
     )
+
+
+def initial_backend_id(
+    registry: BackendRegistry, selected: str | None, default: str
+) -> str:
+    """The backend the editor opens on: the project's own choice while that
+    backend is registered, else the configured default, else the first one
+    registered. A choice that is no longer registered (``fake`` once
+    ``runtime.enable_fake_backend`` is off) must not reach the page: every
+    request the editor sent with it would fail as an unknown backend."""
+    for candidate in (selected, default):
+        if candidate is not None and candidate in registry:
+            return candidate
+    return registry.list_descriptors()[0].backend_id
 
 
 def _safe_next(target: str) -> str:

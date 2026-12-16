@@ -52,7 +52,9 @@ const state = {
   projectRevision: parseInt(body.dataset.projectRevision, 10),
   currentFrame: clampFrame(parseInt(body.dataset.lastOpenedFrame, 10) || 0),
   selectedObjectId: body.dataset.selectedObjectId || null,
-  selectedBackendId: body.dataset.selectedBackendId || "fake",
+  // Always a registered backend: the server resolves the project's choice
+  // against the registry and the configured default.
+  selectedBackendId: body.dataset.selectedBackendId,
   backends: [], // descriptors from /api/v1/models, incl. their capabilities
   objects: [],
   objectsRevision: 0,
@@ -2563,7 +2565,12 @@ async function init() {
     },
   });
 
-  setStatus("Ready");
+  // An unavailable backend is still selectable (never silently swapped),
+  // so say why its requests will be refused.
+  const backend = selectedBackend();
+  setStatus(backend && !backend.available
+    ? `Ready -- ${backend.display_name} is unavailable: ${backend.unavailable_reason || "unknown reason"}`
+    : "Ready");
 }
 
 init().catch((error) => {
