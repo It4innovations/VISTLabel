@@ -89,8 +89,9 @@ pin and installs nothing, so use the plain `pip install -e` above.
 ## Install on macOS
 
 The application runs on macOS (verified on Apple silicon, macOS 26, Python
-3.12) with the `fake` backend; the real model backends need an NVIDIA GPU
-with CUDA, so they stay unavailable there.
+3.12) with the `fake` backend (enable it with `runtime.enable_fake_backend:
+true`); the real model backends need an NVIDIA GPU with CUDA, so they stay
+unavailable there.
 
 ```bash
 brew install python@3.12 ffmpeg
@@ -230,6 +231,15 @@ them except the CLI also show the commit the server runs from, with `-dirty`
 when tracked files were changed locally. That is how to tell two
 installations apart between releases.
 
+The server also looks for a newer release: at startup and then every 24
+hours it asks the GitHub API (`api.github.com`) for the latest release of
+`It4innovations/VISTLabel`, and when one is newer than the running
+version, the Projects page says so with a link to its release notes. To
+update a checkout, `git pull`, rerun the `pip install -e` command you
+installed with, and restart the server. Without internet access the check
+fails quietly; switch it off with `updates.check: false` (see
+`config/app.example.yaml`).
+
 Releases are made with
 [release-please](https://github.com/googleapis/release-please) from the
 [Conventional Commits](https://www.conventionalcommits.org/) on `main`:
@@ -247,7 +257,7 @@ General → Allow GitHub Actions to create and approve pull requests** there.
 
 | Backend | What it does | Checkpoint |
 | --- | --- | --- |
-| `fake` | Deterministic synthetic masks for testing; always available. | none |
+| `fake` | Deterministic synthetic masks for testing; offered only with `runtime.enable_fake_backend: true`. | none |
 | `sam21` | SAM 2.1 point prompts and video propagation. | `--model sam21-base-plus` or `sam21-large` |
 | `sam3` | SAM 3 text search, plus point, box and mask prompts and video propagation through its tracker. Only one of the two models is in GPU memory at a time. | `--model sam3` (gated) |
 | `yolo_sam` | YOLO detection refined by `sam21` or `sam3` (`refiner_backend`) for automatic pre-annotation. | your own trained YOLO checkpoint + class mapping |
@@ -311,12 +321,19 @@ table.
 
 ```bash
 python -m vistlabel.diagnostics.system                  # health report as JSON
-python -m vistlabel.diagnostics.models --backend fake   # or sam21, sam3, yolo_sam
+python -m vistlabel.diagnostics.models --backend sam3   # or sam21, yolo_sam, fake
 python scripts/benchmark_sam21.py --video tests/fixtures/tiny_test_video.mp4
 ```
 
 The **System status** button on the Projects page shows the same health
 checks, backend availability and counters in the browser.
+
+When the server starts it also checks the installation as a whole: the
+workspace, FFmpeg, the installed versions of the libraries in
+`pyproject.toml` (the `gpu` extra only while a model backend is enabled),
+whether PyTorch loads and sees a GPU, and every enabled backend and the
+default one. Every problem it finds is logged and listed at the top of
+the Projects page.
 
 ## Development
 

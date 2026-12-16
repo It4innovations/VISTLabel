@@ -58,6 +58,13 @@ the version this VISTLabel runs, with the commit it was installed from in
 brackets (`-dirty` when its files were changed locally). Compare it with a
 colleague's before you [hand a project over](#hand-a-project-to-someone-else).
 
+When a newer VISTLabel has been released, a box at the top of the page
+says so, with a **What's new** link to its release notes. To update, run
+`git pull` in the VISTLabel folder, then the same `pip install -e` command
+you installed it with, and restart VISTLabel. VISTLabel looks for a new
+release when it starts and then once a day; it needs internet access for
+that, and your administrator can switch it off (`updates.check`).
+
 Each card has:
 
 - a **status** list (New, In progress, Done, Archived): a label for your
@@ -259,7 +266,8 @@ and one for points and propagation. The first request after you switch
 between them reloads the model, so it takes noticeably longer.
 
 The Fake Backend draws simple synthetic masks. It's for testing VISTLabel
-without a GPU, not for real annotation. A backend that isn't installed or
+without a GPU, not for real annotation, so it's listed only where the
+administrator has turned it on. A backend that isn't installed or
 configured is shown disabled, with the reason. Buttons that the selected
 backend can't serve are disabled too, and their tooltip says why. Ask your
 administrator to enable a backend.
@@ -290,10 +298,10 @@ of a new mask replacing it. Accept it, and repeat for each further part.
 The parts stay one object, and the area between them stays unlabelled.
 
 Put a positive point on **every** visible part before you propagate. A
-single point that ends up under the occluder is often lost for the rest of
+single point that ends up under whatever covers the object is often lost for the rest of
 the video, while one point per part tracks through the occlusion.
 
-![An object with two visible parts (partially_occluded) and its occluder](images/09-occlusion-multipart.png)
+![An object with two visible parts (partially_occluded) and the finger covering it](images/09-occlusion-multipart.png)
 
 ### Find objects by description
 
@@ -352,8 +360,11 @@ Propagation carries masks from the current frame through the rest of the
 video with the selected backend (SAM 2.1, SAM 3 or YOLO + SAM).
 
 1. Go to a frame where your objects have good, accepted masks.
-2. In the action bar under **Propagate**, choose **Forward** or
-   **Backward** and the frame to stop at.
+2. In the action bar, type the frame to stop at into **Propagate to:**,
+   or click **⇤** for the first frame or **⇥** for the last one. A frame
+   before the current one propagates backwards, a frame after it
+   forwards. A number outside the video is changed to its first or last
+   frame.
 3. Click **Run**.
 
 Every object that is active on the current frame is propagated, not only
@@ -383,15 +394,9 @@ from its last saved frame only when you resume it.
 
 ![Propagation runs dialog](images/10-tracking-runs.png)
 
-## Occlusion and axis hints
+## Axis hints
 
-**Occluder.** When one object covers another (a hand over a pipette),
-select the covered object, pick the covering one in the **Occluder** list
-and click **Mark**. This records which object occludes which on this
-frame. It's extra information for analysis and doesn't change any mask or
-export.
-
-**Axis hint.** For a long, thin object, pick **Axis hint**
+For a long, thin object, pick **Axis hint**
 (<kbd>A</kbd> or <kbd>5</kbd>) and click two or more points along the
 object's main axis, then **Save axis hint**. The hint belongs to the
 selected object. **Delete axis hint** removes it.
@@ -495,6 +500,18 @@ earlier exports with their settings and a **Download ZIP** link.
 ![Content of an exported dataset.zip (Ultralytics layout with exact COCO annotations)](images/16-exported-files.png)
 
 ## System status and theme
+
+When VISTLabel starts, it checks its installation: the workspace folder,
+FFmpeg, the Python libraries it needs, the GPU and every model backend
+that is enabled. Anything wrong shows up in a box at the top of the
+Projects page, for example a missing library, a model whose checkpoint
+was not downloaded, or no GPU visible, with what to do about it. An
+**Error** means part of VISTLabel can't work at all. A **Warning** means
+something is missing or slow. Fix the problem and restart VISTLabel; the
+box disappears once nothing is wrong. The same list is in the server's
+log.
+
+![Problems found when VISTLabel started](images/19-startup-problems.png)
 
 **System status** on the Projects page shows the environment checks
 (storage, FFmpeg, GPU), which model backends are available and why any

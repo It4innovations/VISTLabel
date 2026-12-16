@@ -35,7 +35,12 @@ runtime:
   # Override to bfloat16 only after confirming the target GPU benefits.
   default_dtype: float16
   maximum_concurrent_gpu_jobs: 1
-  default_backend: fake
+  # Backend a project starts on until the operator picks another.
+  default_backend: sam3
+  # The fake backend is a test stub (propagation just slides the seed mask
+  # sideways), so it is not offered unless enabled here. Never enable it on
+  # a workstation used for real annotation.
+  enable_fake_backend: false
   # Directory containing ffmpeg/ffprobe, checked before PATH. Only needed
   # if they are installed but not on PATH.
   # ffmpeg_dir: D:\apps\ffmpeg
@@ -102,3 +107,12 @@ security:
   secure_cookies: false            # true behind HTTPS
   login_rate_limit: 10             # failed attempts per client ...
   login_rate_window_seconds: 300   # ... within this window
+
+# Look for a newer VISTLabel release: the server asks the public GitHub API
+# (api.github.com) once at startup and then every interval_hours, and the
+# Projects page says when one is out. Set check: false on a machine without
+# internet access or that must not contact GitHub.
+updates:
+  check: true
+  repository: It4innovations/VISTLabel
+  interval_hours: 24

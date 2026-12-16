@@ -236,3 +236,104 @@ def test_finished_propagation_chimes_and_notifies_when_the_tab_is_unfocused(
     expect(page.locator("#propagate-button")).to_be_enabled(timeout=20_000)
     assert len(page.evaluate("window.__notices")) == 1
     assert page.evaluate("window.__chimeNotes") == 3
+
+
+def _seed_object_on_frame(page: Page, live_server_url: str, name: str, frame: int) -> str:
+    project_id = create_project_via_requests(live_server_url, name)
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+
+    page.fill("#new-object-label", "pipette")
+    page.click("#add-object-button")
+    expect(page.locator("#object-list li")).to_have_count(1)
+    page.fill("#frame-number-input", str(frame))
+    page.press("#frame-number-input", "Enter")
+    expect(page.locator("#frame-slider")).to_have_value(str(frame))
+    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
+    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
+    page.click("#accept-candidate-button")
+    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    return project_id
+
+
+def test_propagate_to_an_earlier_frame_runs_backward(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """There is no direction to pick: an end frame before the current one
+    means propagating back to it."""
+    project_id = _seed_object_on_frame(page, live_server_url, "propagate backward ui", 5)
+
+    page.fill("#propagation-end-frame", "2")
+    page.click("#propagate-button")
+
+    expect(page.locator("#status-line")).to_contain_text(
+        "Propagation complete", timeout=20_000
+    )
+    runs = httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/tracking-runs").json()
+    assert [run["direction"] for run in runs] == ["backward"]
+    for frame_index in (2, 3, 4):
+        annotation = httpx.get(
+            f"{live_server_url}/api/v1/projects/{project_id}/frames/{frame_index}/annotations"
+        ).json()
+        assert len(annotation["objects"]) == 1, frame_index
+
+
+def test_propagate_to_the_current_frame_starts_nothing(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    project_id = _seed_object_on_frame(page, live_server_url, "propagate same frame ui", 5)
+
+    page.fill("#propagation-end-frame", "5")
+    page.click("#propagate-button")
+
+    expect(page.locator("#status-line")).to_contain_text(
+        "Frame 5 is the current frame -- pick another frame to propagate to"
+    )
+    runs = httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/tracking-runs").json()
+    assert runs == []
+
+
+def test_propagate_to_box_keeps_a_frame_of_the_video(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """tiny_test_video.mp4 has 10 frames: typed values are clamped to 0..9,
+    an emptied box gets its last value back, and the two buttons fill in
+    the first and the last frame."""
+    project_id = create_project_via_requests(live_server_url, "propagate to box ui")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    end_frame = page.locator("#propagation-end-frame")
+
+    for typed, shown in [("-4", "0"), ("25", "9"), ("3.7", "3"), ("", "3")]:
+        end_frame.fill(typed)
+        end_frame.press("Enter")
+        expect(end_frame).to_have_value(shown)
+
+    page.click("#propagation-last-frame-button")
+    expect(end_frame).to_have_value("9")
+    page.click("#propagation-first-frame-button")
+    expect(end_frame).to_have_value("0")
+
+
+def test_refused_propagation_request_clears_the_starting_text(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """A request the server refuses (here: backend unavailable) starts no
+    job, so the run status must not keep saying "starting..."."""
+    _seed_object_on_frame(page, live_server_url, "propagate refused ui", 0)
+    page.route(
+        "**/propagate",
+        lambda route: route.fulfill(
+            status=409,
+            content_type="application/json",
+            body='{"detail": "backend \'sam3\' is unavailable: disabled in configuration"}',
+        ),
+    )
+
+    page.click("#propagate-button")
+
+    expect(page.locator("#status-line")).to_contain_text(
+        "Propagation request failed: backend 'sam3' is unavailable"
+    )
+    expect(page.locator("#propagation-status")).to_have_text("")
+    expect(page.locator("#propagate-button")).to_be_enabled()

@@ -15,7 +15,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import authenticated_client, create_project_with_video
+from tests.conftest import TEST_RUNTIME, authenticated_client, create_project_with_video
 from vistlabel.main import create_app
 from vistlabel.segmentation.fake import FakeBackend
 from vistlabel.segmentation.registry import BackendRegistry
@@ -44,7 +44,7 @@ class _ScriptedDetector(YoloDetector):
 def _client_with_working_yolo_sam(
     tmp_path, script: list[list[YoloDetection]], names: dict[int, str]
 ) -> TestClient:
-    settings = AppSettings(workspace={"root": tmp_path / "workspace"})
+    settings = AppSettings(workspace={"root": tmp_path / "workspace"}, runtime=TEST_RUNTIME)
     app = create_app(settings)
 
     checkpoint = tmp_path / "custom.pt"

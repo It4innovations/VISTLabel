@@ -143,7 +143,7 @@ CLI checks: `vistlabel version` → `1.0.0`; `vistlabel --version` → `vistlabe
 - Account `demo`, created with `VISTLABEL_PASSWORD=… vistlabel auth set-password --username demo`.
 - Second project `demo_isolator` created beforehand with `scripts/create_demo_project.py`.
 - Input video: `pipette_occlusion_1536x768.mp4` – the repository fixture `pipette_occlusion_video.mp4` upscaled 12× per side (128×64 → 1536×768, nearest-neighbour, H.264) with FFmpeg so that it is visible on screen and so that the upload's downscale option can be demonstrated. 20 frames, 10 fps.
-- Driver: Playwright, Chromium, viewport 1600×1000; every step is performed through the real UI. The screenshots in [images/](images/) were taken during this run.
+- Driver: Playwright, Chromium, viewport 1600×1000; every step is performed through the real UI. The screenshots in [images/](images/) were taken during this run. Screenshots 05–15 were retaken on 2026-12-16, after the **Propagate to:** control replaced the Forward/Backward switch and the Occluder control was removed, by replaying steps 4–15 (step 11 without the Occluder: it ends after painting the finger) with the same settings plus `runtime.enable_fake_backend: true` (the fake backend has since become opt-in). They show the workspace of that later version, so details can differ from the observations recorded below.
 
 **Backend caveat.** All model operations used the `fake` backend: a point prompt yields a small disk (radius 4 px) around the click and propagation shifts the mask 2 px per frame. The scenario therefore verifies the application workflow, persistence and export – not segmentation quality.
 

@@ -223,8 +223,7 @@ def test_deleting_an_object_removes_it_from_every_frame(
     kept = _create_object(api_client, project_id)
     _save_mask(api_client, project_id, 0, doomed)
     frame_1 = _save_mask(api_client, project_id, 1, doomed)
-    # Frame 1: the doomed object inactive, the kept one visible, and an
-    # occlusion edge between them.
+    # Frame 1: the doomed object inactive, the kept one visible.
     frame_1 = api_client.patch(
         f"/api/v1/projects/{project_id}/frames/1/annotations",
         json={"expected_revision": frame_1["revision"], "deactivate_object_id": doomed},
@@ -248,7 +247,6 @@ def test_deleting_an_object_removes_it_from_every_frame(
                 "visible_mask_png_base64": candidate["visible_mask_png_base64"],
                 "source": "fake_interactive",
             },
-            "occlusion_edges": [{"occluder_object_id": kept, "occluded_object_id": doomed}],
         },
     ).json()
 
@@ -265,7 +263,6 @@ def test_deleting_an_object_removes_it_from_every_frame(
     frame_1 = api_client.get(f"/api/v1/projects/{project_id}/frames/1/annotations").json()
     assert [o["object_id"] for o in frame_1["objects"]] == [kept]
     assert frame_1["inactive_objects"] == []
-    assert frame_1["occlusion_edges"] == []
     assert _progress(api_client, project_id)["annotated_frame_count"] == 1
 
 

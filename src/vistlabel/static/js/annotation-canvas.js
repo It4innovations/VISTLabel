@@ -52,7 +52,9 @@ const state = {
   projectRevision: parseInt(body.dataset.projectRevision, 10),
   currentFrame: clampFrame(parseInt(body.dataset.lastOpenedFrame, 10) || 0),
   selectedObjectId: body.dataset.selectedObjectId || null,
-  selectedBackendId: body.dataset.selectedBackendId || "fake",
+  // Always a registered backend: the server resolves the project's choice
+  // against the registry and the configured default.
+  selectedBackendId: body.dataset.selectedBackendId,
   backends: [], // descriptors from /api/v1/models, incl. their capabilities
   objects: [],
   objectsRevision: 0,
@@ -78,6 +80,7 @@ const state = {
   strokeErases: false, // the stroke in progress removes mask, whatever the tool
   hoverPoint: null, // pointer over the frame, in frame pixels; null when off it
   propagationRunning: false,
+  propagationEndFrame: frameCount - 1, // last good value of the "Propagate to" box
   // Undo/redo history, newest last: { kind: "mask", canvas } for a brush or
   // eraser stroke on the edit mask, { kind: "deleted", objectIds, name } for
   // a deleted object or class. Strokes belong to one object on one frame and
@@ -128,11 +131,9 @@ const els = {
   saveReviewButton: document.getElementById("save-review-button"),
   saveAxisHintButton: document.getElementById("save-axis-hint-button"),
   deleteAxisHintButton: document.getElementById("delete-axis-hint-button"),
-  occluderSelect: document.getElementById("occluder-select"),
-  markOccluderButton: document.getElementById("mark-occluder-button"),
-  occlusionEdgesSummary: document.getElementById("occlusion-edges-summary"),
-  propagationDirection: document.getElementById("propagation-direction"),
   propagationEndFrame: document.getElementById("propagation-end-frame"),
+  propagationFirstFrameButton: document.getElementById("propagation-first-frame-button"),
+  propagationLastFrameButton: document.getElementById("propagation-last-frame-button"),
   propagateButton: document.getElementById("propagate-button"),
   cancelPropagationButton: document.getElementById("cancel-propagation-button"),
   propagationStatus: document.getElementById("propagation-status"),
@@ -642,7 +643,6 @@ async function loadFrame(frameIndex, prefetched = null) {
   await rebuildEditMaskForSelectedObject();
   applyZoom();
   renderObjectList();
-  renderOcclusionEdgesSummary();
   renderFrameExcluded();
   render();
   persistUiState({ last_opened_frame: frameIndex });
@@ -870,7 +870,6 @@ function renderObjectList() {
   els.toggleOffFrameObjects.textContent = state.showOffFrameObjects
     ? `Hide ${offFrameCount} not on this frame`
     : `Show ${offFrameCount} not on this frame`;
-  populateOccluderSelect();
 }
 
 // "Class": swap the object's name for a text box (with the project's classes
@@ -2128,7 +2127,7 @@ async function markFrameReviewed(frameIndex) {
   setStatus(`Frame ${frameIndex} marked reviewed`);
 }
 
-// ---------------------------------------------- axis hint / occluder ----
+// --------------------------------------------------------- axis hint ----
 
 els.saveAxisHintButton.addEventListener("click", async () => {
   if (!state.selectedObjectId || state.pendingAxisPoints.length < 2) return;
@@ -2164,56 +2163,6 @@ els.deleteAxisHintButton.addEventListener("click", async () => {
   if (index >= 0) state.objects[index] = updated;
   render();
   setStatus(`Deleted axis hint for ${object ? object.label_name : updated.object_id}`);
-});
-
-function populateOccluderSelect() {
-  els.occluderSelect.innerHTML = "";
-  for (const object of state.objects) {
-    if (object.object_id === state.selectedObjectId) continue;
-    const option = document.createElement("option");
-    option.value = object.object_id;
-    option.textContent = object.label_name;
-    els.occluderSelect.appendChild(option);
-  }
-}
-
-function renderOcclusionEdgesSummary() {
-  const edges = (state.frameAnnotation && state.frameAnnotation.occlusion_edges) || [];
-  if (edges.length === 0) {
-    els.occlusionEdgesSummary.textContent = "";
-    return;
-  }
-  const labelFor = (objectId) =>
-    (state.objects.find((o) => o.object_id === objectId) || {}).label_name || objectId;
-  els.occlusionEdgesSummary.textContent = edges
-    .map((edge) => `${labelFor(edge.occluder_object_id)} in front of ${labelFor(edge.occluded_object_id)}`)
-    .join("; ");
-}
-
-els.markOccluderButton.addEventListener("click", async () => {
-  const occluderId = els.occluderSelect.value;
-  if (!state.selectedObjectId || !occluderId) {
-    setStatus("Select an object and an occluder first");
-    return;
-  }
-  const existingEdges = (state.frameAnnotation.occlusion_edges || []).filter(
-    (edge) => edge.occluded_object_id !== state.selectedObjectId
-  );
-  const newEdges = [
-    ...existingEdges,
-    {
-      occluder_object_id: occluderId,
-      occluded_object_id: state.selectedObjectId,
-      relation: "in_front_of",
-    },
-  ];
-  const updated = await apiJson(
-    "PATCH", `/api/v1/projects/${projectId}/frames/${state.currentFrame}/annotations`,
-    { expected_revision: state.frameAnnotation.revision, occlusion_edges: newEdges }
-  );
-  state.frameAnnotation = updated;
-  renderOcclusionEdgesSummary();
-  setStatus(`Marked occluder (revision ${updated.revision})`);
 });
 
 // -------------------------------------------------------- propagation ----
@@ -2340,8 +2289,9 @@ function setPropagationRunning(running) {
   state.propagationRunning = running;
   els.propagateButton.disabled = running || unsupportedReason("video_propagation") !== null;
   els.cancelPropagationButton.disabled = !running;
-  els.propagationDirection.disabled = running;
   els.propagationEndFrame.disabled = running;
+  els.propagationFirstFrameButton.disabled = running;
+  els.propagationLastFrameButton.disabled = running;
 }
 
 async function pollJobUntilDone(jobId) {
@@ -2367,13 +2317,18 @@ async function startPropagation() {
     setStatus("No object has a saved mask on this frame to propagate from");
     return;
   }
-  const endFrame = clampFrame(parseInt(els.propagationEndFrame.value, 10));
-  const direction = els.propagationDirection.value;
+  // The direction follows from the frames; the server derives it the same way.
+  const endFrame = setPropagationEndFrame(els.propagationEndFrame.valueAsNumber);
+  if (endFrame === state.currentFrame) {
+    setStatus(`Frame ${endFrame} is the current frame -- pick another frame to propagate to`);
+    return;
+  }
 
   if (els.propagationNotify.checked) prepareCompletionNotice();
   setPropagationRunning(true);
   els.propagationStatus.textContent = "starting...";
   let notified = false;
+  let started = false;
   try {
     const { job_id: jobId } = await apiJson(
       "POST", `/api/v1/projects/${projectId}/propagate`,
@@ -2382,10 +2337,10 @@ async function startPropagation() {
         object_ids: objectIds,
         start_frame: state.currentFrame,
         end_frame: endFrame,
-        direction,
       }
     );
     state.propagationJobId = jobId;
+    started = true;
     const record = await pollJobUntilDone(jobId);
     state.propagationJobId = null;
     let message;
@@ -2407,6 +2362,8 @@ async function startPropagation() {
   } catch (error) {
     const message = `Propagation request failed: ${error.detail || error.message}`;
     setStatus(message);
+    // No job: nothing is "starting..." any more. A run's own state stays.
+    if (!started) els.propagationStatus.textContent = "";
     if (!notified) notifyPropagationDone(false, message);
   } finally {
     state.propagationJobId = null;
@@ -2422,10 +2379,21 @@ els.cancelPropagationButton.addEventListener("click", async () => {
   setStatus("Cancelling...");
 });
 
-els.propagationDirection.addEventListener("change", () => {
-  els.propagationEndFrame.value =
-    els.propagationDirection.value === "forward" ? String(frameCount - 1) : "0";
-});
+// Shows a whole frame number within the video in the "Propagate to" box;
+// anything else (an empty box) keeps the last good value.
+function setPropagationEndFrame(frameIndex) {
+  if (Number.isFinite(frameIndex)) state.propagationEndFrame = clampFrame(Math.trunc(frameIndex));
+  els.propagationEndFrame.value = String(state.propagationEndFrame);
+  return state.propagationEndFrame;
+}
+
+els.propagationEndFrame.addEventListener("change", () =>
+  setPropagationEndFrame(els.propagationEndFrame.valueAsNumber)
+);
+els.propagationFirstFrameButton.addEventListener("click", () => setPropagationEndFrame(0));
+els.propagationLastFrameButton.addEventListener("click", () =>
+  setPropagationEndFrame(frameCount - 1)
+);
 
 // ---------------------------------------------------------- shortcuts ----
 
@@ -2520,7 +2488,7 @@ async function init() {
   els.frameNumberInput.max = String(frameCount - 1);
   els.frameCountLabel.textContent = `/ ${frameCount}`;
   els.propagationEndFrame.max = String(frameCount - 1);
-  els.propagationEndFrame.value = String(frameCount - 1);
+  setPropagationEndFrame(frameCount - 1);
   setTool("point_positive");
 
   await loadBackends();
@@ -2551,7 +2519,12 @@ async function init() {
     },
   });
 
-  setStatus("Ready");
+  // An unavailable backend is still selectable (never silently swapped),
+  // so say why its requests will be refused.
+  const backend = selectedBackend();
+  setStatus(backend && !backend.available
+    ? `Ready -- ${backend.display_name} is unavailable: ${backend.unavailable_reason || "unknown reason"}`
+    : "Ready");
 }
 
 init().catch((error) => {

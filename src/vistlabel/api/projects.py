@@ -289,8 +289,7 @@ def put_split_assignments(
     project_id: str, payload: PutSplitAssignmentsRequest, request: Request
 ) -> ProjectState:
     """Lets the user mark frame intervals as train / validation /
-    excluded, following the same pattern as ``PUT .../labels`` and
-    ``occlusion_edges``."""
+    excluded, following the same pattern as ``PUT .../labels``."""
 
     def _mutate(state: ProjectState) -> ProjectState:
         return state.model_copy(update={"split_assignments": payload.split_assignments})

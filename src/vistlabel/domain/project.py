@@ -106,7 +106,9 @@ class SourceVideoInfo(BaseModel):
 class UiState(BaseModel):
     last_opened_frame: int = 0
     selected_object_id: str | None = None
-    selected_backend_id: str = "fake"
+    #: ``None`` until the operator picks one: the page then opens on
+    #: ``runtime.default_backend``.
+    selected_backend_id: str | None = None
     zoom: float = 1.0
     pan_x: float = 0.0
     pan_y: float = 0.0

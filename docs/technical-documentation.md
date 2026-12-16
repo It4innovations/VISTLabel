@@ -14,7 +14,7 @@ All statements refer to the released source code in `src/vistlabel/` (paths belo
 
 ## 1. Overview
 
-VISTLabel is a single-process Python web application. A FastAPI server, started with `vistlabel serve`, renders a few HTML pages and exposes a JSON REST API under `/api/v1`; the browser front end is plain ES-module JavaScript served from the same process. All persistent state lives in files under one workspace directory. Model inference (SAM 2.1, SAM 3, YOLO + SAM) is pluggable behind one Python protocol and is optional; a deterministic CPU backend (`fake`) is always present.
+VISTLabel is a single-process Python web application. A FastAPI server, started with `vistlabel serve`, renders a few HTML pages and exposes a JSON REST API under `/api/v1`; the browser front end is plain ES-module JavaScript served from the same process. All persistent state lives in files under one workspace directory. Model inference (SAM 2.1, SAM 3, YOLO + SAM) is pluggable behind one Python protocol and is optional; a deterministic CPU test backend (`fake`) is registered when `runtime.enable_fake_backend` is set.
 
 | Component | Technology | Size (1.0.0) |
 | --- | --- | --- |
@@ -57,6 +57,7 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | Package / module | Responsibility |
 | --- | --- |
 | `main.py` | `create_app()` application factory; `vistlabel` CLI (`serve`, `version`, `auth set-password|status|revoke-sessions`). |
+| `updates.py` | `UpdateChecker`: a daemon thread started by the app's lifespan that asks the GitHub API for `updates.repository`'s latest release at startup and every `updates.interval_hours`; a newer one is logged and announced on the Projects page. Failures (offline) are logged and otherwise ignored. |
 | `version.py` | `version_label()`: package version plus the commit of the git checkout (`-dirty` with local changes), shown in the Projects page header and `/api/v1/health`. |
 | `settings.py` | `AppSettings` (pydantic-settings): YAML file + `VISTLABEL_<SECTION>__<KEY>` environment overrides; rejects the removed `auth` section and the renamed `models.sam31` key. |
 | `logging_config.py` | JSON log formatter (stdlib only). |
@@ -73,7 +74,7 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | `exports/` | `service.py` export orchestration; `frame_selection.py` policies, negatives, splits, leakage; `yolo_writer.py`; `coco_writer.py`; `polygon.py` contours, boxes, `minimal_bridge`. |
 | `validation/` | `engine.py` pure checks used by the export report. |
 | `persistence/` | `atomic.py`, `jsonl.py`, `rle.py`, `migrations.py`, `locks.py`, `paths.py`, `safety.py`. |
-| `diagnostics/` | `system.py` health checks; `models.py` backend smoke test CLI. |
+| `diagnostics/` | `system.py` health checks; `startup.py` installation check run once at startup (the app's lifespan) -- workspace, FFmpeg, library versions against `pyproject.toml`, PyTorch/GPU and backend availability -- logged and listed on the Projects page; `models.py` backend smoke test CLI. |
 | `help/` | `markdown.py` dependency-free, escaping Markdown renderer; `shortcuts.py` shortcut registry. |
 | `templates/`, `static/` | HTML templates; JS, CSS, help JSON, IT4I logo. |
 
@@ -106,13 +107,13 @@ All persistent documents are Pydantic models serialised as JSON (`model_dump_jso
 
 - `labels.json` (`LabelsFile`): ordered list of `LabelDefinition(label_id, name, color)`; ids and names unique. `label_id` is allocated on first use and is the stable reference stored in objects and frames; the list **order** defines the exported class number.
 - `annotations/objects.json` (`ObjectsFile`, with `revision`): `ObjectRecord(object_id, label_id, label_name, annotation_mode="modal_visible", supports_multiple_components, occlusion_state, component_tracklets, geometry_hint, active, locked)`.
-- `annotations/deleted_objects/<object_id>.json` (`DeletedObject`): snapshot for undo of a delete – the record, its class and class position, and per frame the removed masks, inactive masks and occlusion edges. Files older than 7 days are pruned on the next delete.
+- `annotations/deleted_objects/<object_id>.json` (`DeletedObject`): snapshot for undo of a delete – the record, its class and class position, and per frame the removed masks and inactive masks. Files older than 7 days are pruned on the next delete.
 
 ### 4.4 Frame annotations and masks
 
 One file per frame that has ever been touched: `annotations/frames/<shard>/<frame:06d>.json` with `shard = frame_index // 1000` (formatted `000`, `001`, …), so a directory never holds more than 1 000 files.
 
-`FrameAnnotation` fields: `frame_index`, `timestamp_seconds`, `revision`, `review_status` (`unreviewed` / `needs_review` / `reviewed`), `review_comment`, `objects` (list of `FrameObjectAnnotation`), `inactive_objects` (deactivated objects with their masks), `occlusion_edges` (`occluder_object_id`, `occluded_object_id`, `relation="in_front_of"`), `excluded` ("Delete frame").
+`FrameAnnotation` fields: `frame_index`, `timestamp_seconds`, `revision`, `review_status` (`unreviewed` / `needs_review` / `reviewed`), `review_comment`, `objects` (list of `FrameObjectAnnotation`), `inactive_objects` (deactivated objects with their masks), `excluded` ("Delete frame"). Files from before the Occluder control was removed may still hold `occlusion_edges`; it is ignored on load and dropped by the next save.
 
 `FrameObjectAnnotation` fields: `object_id`, `label_id`, `visible_mask_rle`, `connected_component_count`, `occlusion_state`, `source` (e.g. `fake_interactive`, `manual_brush`, `manual_eraser`, `sam21_propagation`, `import_bbox`), `confidence`, `manually_modified`, `component_tracklet_ids`, `backend_provenance` (`backend_id`, `model_name`, `checkpoint_sha256`, `code_revision`, `operation_id`), `review_reasons`.
 
@@ -221,7 +222,7 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/projects/{p}/frames/{i}/annotations` | `FrameAnnotation` (empty default if never touched) |
-| PATCH | `/api/v1/projects/{p}/frames/{i}/annotations` | One revision-checked change set: `review_status`, `review_comment`, `upsert_object` (PNG mask + source, confidence, `manually_modified`, provenance), `remove_object_id`, `deactivate_object_id`, `activate_object_id`, `all_objects_active` (`false` deactivates every object on the frame, `true` activates every inactive one), `excluded`, `occlusion_edges` |
+| PATCH | `/api/v1/projects/{p}/frames/{i}/annotations` | One revision-checked change set: `review_status`, `review_comment`, `upsert_object` (PNG mask + source, confidence, `manually_modified`, provenance), `remove_object_id`, `deactivate_object_id`, `activate_object_id`, `all_objects_active` (`false` deactivates every object on the frame, `true` activates every inactive one), `excluded` |
 | GET | `/api/v1/projects/{p}/frames/{i}/objects/{o}/mask.png` | Saved mask of one object as PNG |
 | POST | `/api/v1/projects/{p}/frames/mark-annotated-reviewed` | Mark annotated frames reviewed (`dry_run` returns the counts only) |
 | GET | `/api/v1/projects/{p}/review-queue` | Flagged frames with object, reasons, comment |
@@ -240,7 +241,7 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | POST | `/api/v1/projects/{p}/segment` | Interactive prompt: `backend_id`, `frame_index`, `object_id`, `points[]`, `box_xyxy`, `previous_mask_png_base64` → candidate PNG, score, component count (nothing stored) |
 | POST | `/api/v1/projects/{p}/segment-concept` | SAM 3 text search on one frame → proposals (nothing stored) |
 | POST | `/api/v1/projects/{p}/auto-preannotate` | YOLO + SAM job over `frame_indices` → 202 `job_id` |
-| POST | `/api/v1/projects/{p}/propagate` | Start propagation (`backend_id`, `object_ids`, `start_frame`, `end_frame`, `direction`, `chunk_frames`, `overwrite_manual_masks`) → 202 `job_id`, `run_id` |
+| POST | `/api/v1/projects/{p}/propagate` | Start propagation (`backend_id`, `object_ids`, `start_frame`, `end_frame`, `direction`, `chunk_frames`, `overwrite_manual_masks`) → 202 `job_id`, `run_id`. Without `direction` it is `backward` when `end_frame` < `start_frame`, else `forward`; a `direction` that cannot reach `end_frame` → 422 |
 | GET | `/api/v1/projects/{p}/tracking-runs` | All run manifests |
 | GET | `/api/v1/projects/{p}/tracking-runs/{run}` | One manifest |
 | POST | `/api/v1/projects/{p}/tracking-runs/{run}/pause` | Pause a running run at the next chunk boundary |
@@ -283,12 +284,12 @@ Rules: an unsupported operation raises `BackendCapabilityError` (never a silent 
 
 | Backend | Implementation | Availability rule | Capabilities |
 | --- | --- | --- | --- |
-| `fake` | `fake.py` – deterministic, CPU, in-memory. Point → disk of radius 4 px (positive union / negative subtract); box → rectangle; propagation shifts the mask 2 px per frame with score `max(0.5, 1 − 0.01·distance)`. Probes real video size with PyAV. | Always available | point, box, mask, propagation, multi-object, multi-part |
+| `fake` | `fake.py` – deterministic, CPU, in-memory. Point → disk of radius 4 px (positive union / negative subtract); box → rectangle; propagation shifts the mask 2 px per frame with score `max(0.5, 1 − 0.01·distance)`. Probes real video size with PyAV. | Only with `runtime.enable_fake_backend` | point, box, mask, propagation, multi-object, multi-part |
 | `sam21` | `sam21.py` – Hugging Face `transformers` `Sam2VideoModel` / `Sam2VideoProcessor`. The whole video is decoded once into a streaming session in chunks of 16 frames (only model-resolution frames are kept). Propagation via `propagate_in_video_iterator(reverse=…)`. | `models.sam21.enabled`, checkpoint directory present, `gpu` extra importable | point, box, mask, propagation, multi-object, multi-part |
 | `sam3` | `sam3.py` – `facebook/sam3` through `transformers`: `Sam3VideoModel` for text/concept search, `Sam3TrackerVideoModel` for points, boxes, masks and propagation; separate inference sessions, only one model resident on the GPU at a time. | `models.sam3.enabled`, checkpoint present, `gpu` extra | as `sam21` + text prompts |
 | `yolo_sam` | `yolo_sam.py` – orchestrator: a custom Ultralytics YOLO checkpoint proposes class-aware boxes (and optional coarse masks), the configured refiner (`sam21` or `sam3`) turns them into masks, detections are associated into objects across key frames and reconciled with SAM propagation. YOLO class index → label name via `yolo_class_mapping.json`. | `models.yolo_sam.enabled`, custom checkpoint, valid class mapping, refiner available | box, propagation, multi-object, multi-part, class-aware pre-annotation |
 
-The registry lists them in the order `sam21`, `sam3`, `yolo_sam`, `fake` (the UI order). Checkpoint SHA-256 values are computed by `checkpoints.hash_checkpoint_file` and cached by `(path, size, mtime_ns)`. Device and dtype come from `runtime.cuda_device` (`auto` → CUDA if visible) and `runtime.default_dtype` (`float16` default).
+The registry lists them in the order `sam21`, `sam3`, `yolo_sam`, `fake` (the UI order). The annotation page opens on the project's own `ui_state.selected_backend_id` while that backend is registered, else on `runtime.default_backend`, else on the first registered one. Checkpoint SHA-256 values are computed by `checkpoints.hash_checkpoint_file` and cached by `(path, size, mtime_ns)`. Device and dtype come from `runtime.cuda_device` (`auto` → CUDA if visible) and `runtime.default_dtype` (`float16` default).
 
 ### 7.3 Session cache
 
@@ -343,6 +344,7 @@ Temporal reasons are evaluated against the previous prediction of the same objec
 | --- | --- |
 | Hand-edited or deactivated mask in the propagation range | Replaced by the propagated mask (kept only with `overwrite_manual_masks: false`); the start frame's seed is never replaced |
 | Object deactivated on the start frame | Not propagated; the request is rejected with 422 |
+| `direction` pointing away from `end_frame` (forward to an earlier frame, backward to a later one) | Rejected with 422; omitting `direction` derives it from the two frames |
 | New mask for an object that is inactive on the frame | The stale inactive entry is dropped (`_drop_superseded_inactive`) |
 | Two editors save the same frame | Second save with an old `expected_revision` → HTTP 409 |
 | Propagation vs. editor on the same frame | Propagation writes unconditionally (no revision check); the editor's next save conflicts (409) and reloads |
@@ -420,7 +422,8 @@ An import never replaces a project. The report says whether the project the arch
 | `runtime.cuda_device` | `auto` | Torch device for real backends |
 | `runtime.default_dtype` | `float16` | Model dtype (`bfloat16` optional) |
 | `runtime.maximum_concurrent_gpu_jobs` | 1 | Job executor workers |
-| `runtime.default_backend` | `fake` | Default backend reported by `/models` |
+| `runtime.default_backend` | `sam3` | Backend a project opens on until the operator picks one; also reported by `/models` |
+| `runtime.enable_fake_backend` | false | Register the `fake` test backend |
 | `runtime.ffmpeg_dir` | none | Directory searched for ffmpeg/ffprobe before `PATH` |
 | `models.sam21.*` | disabled | `enabled`, `variant`, `checkpoint` (HF snapshot dir), `code_revision` |
 | `models.sam3.*` | disabled | `enabled`, `variant`, `checkpoint`, `code_revision`, `require_startup_diagnostic` (not referenced) |
@@ -434,6 +437,7 @@ An import never replaces a project. The report says whether the project the arch
 | `security.session_timeout_minutes` | 120 | Sliding session timeout |
 | `security.secure_cookies` | false | `Secure` cookie flag |
 | `security.login_rate_limit` / `login_rate_window_seconds` | 10 / 300 | Failed sign-in limit |
+| `updates.check` / `repository` / `interval_hours` | true / `It4innovations/VISTLabel` / 24 | Look for a newer release on GitHub (`GET api.github.com/repos/<repository>/releases/latest`) |
 
 ---
 

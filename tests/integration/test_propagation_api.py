@@ -36,21 +36,22 @@ def _mask_png_base64(height: int = 64, width: int = 64) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _segment_and_save(api_client: TestClient, project_id: str, object_id: str, x: int) -> None:
+def _segment_and_save(
+    api_client: TestClient, project_id: str, object_id: str, x: int, frame_index: int = 0
+) -> None:
     mask_png = api_client.post(
         f"/api/v1/projects/{project_id}/segment",
         json={
             "backend_id": "fake",
-            "frame_index": 0,
+            "frame_index": frame_index,
             "object_id": object_id,
             "points": [{"x": x, "y": 10, "positive": True}],
         },
     ).json()["visible_mask_png_base64"]
-    revision = api_client.get(f"/api/v1/projects/{project_id}/frames/0/annotations").json()[
-        "revision"
-    ]
+    frame_url = f"/api/v1/projects/{project_id}/frames/{frame_index}/annotations"
+    revision = api_client.get(frame_url).json()["revision"]
     save_response = api_client.patch(
-        f"/api/v1/projects/{project_id}/frames/0/annotations",
+        frame_url,
         json={
             "expected_revision": revision,
             "upsert_object": {
@@ -301,6 +302,81 @@ def test_propagate_with_unavailable_backend_returns_409(
     )
 
     assert response.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("direction", "start_frame", "end_frame"),
+    [("forward", 2, 0), ("backward", 0, 2)],
+)
+def test_propagate_with_end_frame_against_the_direction_returns_422(
+    api_client: TestClient,
+    ffmpeg_binaries: FfmpegBinaries,
+    direction: str,
+    start_frame: int,
+    end_frame: int,
+) -> None:
+    """Such a run has no frames to cover: it used to succeed having written
+    nothing, so the masks after the edited frame just stayed as they were."""
+    project_id = create_project_with_video(api_client, "propagate wrong side")["project_id"]
+    object_id = _create_object(api_client, project_id)
+
+    response = api_client.post(
+        f"/api/v1/projects/{project_id}/propagate",
+        json={
+            "backend_id": "fake",
+            "object_ids": [object_id],
+            "start_frame": start_frame,
+            "end_frame": end_frame,
+            "direction": direction,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "change the direction or the end frame" in response.json()["detail"]
+    assert api_client.get(f"/api/v1/projects/{project_id}/tracking-runs").json() == []
+
+
+@pytest.mark.parametrize(
+    ("start_frame", "end_frame", "expected_direction"),
+    [(1, 4, "forward"), (4, 1, "backward")],
+)
+def test_propagate_without_a_direction_derives_it_from_the_frames(
+    api_client: TestClient,
+    ffmpeg_binaries: FfmpegBinaries,
+    start_frame: int,
+    end_frame: int,
+    expected_direction: str,
+) -> None:
+    """The annotation page sends only the frames: the end frame lying before
+    the start frame means a backward run."""
+    project_id = create_project_with_video(api_client, "propagate derived direction")[
+        "project_id"
+    ]
+    object_id = _create_object(api_client, project_id)
+    _segment_and_save(api_client, project_id, object_id, x=10, frame_index=start_frame)
+
+    response = api_client.post(
+        f"/api/v1/projects/{project_id}/propagate",
+        json={
+            "backend_id": "fake",
+            "object_ids": [object_id],
+            "start_frame": start_frame,
+            "end_frame": end_frame,
+        },
+    )
+
+    assert response.status_code == 202, response.text
+    record = _wait_for_job(api_client, project_id, response.json()["job_id"])
+    assert record["status"] == "succeeded"
+    run = api_client.get(
+        f"/api/v1/projects/{project_id}/tracking-runs/{response.json()['run_id']}"
+    ).json()
+    assert run["direction"] == expected_direction
+    for frame_index in range(min(start_frame, end_frame), max(start_frame, end_frame) + 1):
+        annotation = api_client.get(
+            f"/api/v1/projects/{project_id}/frames/{frame_index}/annotations"
+        ).json()
+        assert [o["object_id"] for o in annotation["objects"]] == [object_id], frame_index
 
 
 def test_propagate_with_unknown_object_returns_404(

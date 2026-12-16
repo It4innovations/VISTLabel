@@ -11,7 +11,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import authenticated_client, create_project_with_video
+from tests.conftest import TEST_RUNTIME, authenticated_client, create_project_with_video
 from vistlabel.domain.tracking import TrackingRunStatus
 from vistlabel.main import create_app
 from vistlabel.settings import AppSettings
@@ -622,7 +622,7 @@ def test_cancel_of_interrupted_run_is_a_rollback(
 def test_startup_recovery_marks_orphaned_running_manifest_interrupted(
     tmp_path, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
-    settings = AppSettings(workspace={"root": tmp_path / "workspace"})
+    settings = AppSettings(workspace={"root": tmp_path / "workspace"}, runtime=TEST_RUNTIME)
     first_app = create_app(settings)
     first_client = authenticated_client(first_app)
     project_id = create_project_with_video(first_client, "crash recovery test")["project_id"]

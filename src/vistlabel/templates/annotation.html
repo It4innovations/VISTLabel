@@ -22,7 +22,7 @@
   data-video-fps="{{ project.source.nominal_fps }}"
   data-last-opened-frame="{{ project.ui_state.last_opened_frame }}"
   data-selected-object-id="{{ project.ui_state.selected_object_id or '' }}"
-  data-selected-backend-id="{{ project.ui_state.selected_backend_id }}"
+  data-selected-backend-id="{{ selected_backend_id }}"
 >
   <header class="lv-job-header">
     <a class="lv-job-back" href="/" title="Back to projects">
@@ -216,19 +216,13 @@
         </div>
 
         <div class="lv-action-group">
-          <span class="lv-action-label">Occluder</span>
-          <select id="occluder-select" aria-label="Occluding object"></select>
-          <button type="button" id="mark-occluder-button">Mark</button>
-          <span id="occlusion-edges-summary"></span>
-        </div>
-
-        <div class="lv-action-group">
-          <span class="lv-action-label">Propagate</span>
-          <select id="propagation-direction" aria-label="Propagation direction">
-            <option value="forward">Forward</option>
-            <option value="backward">Backward</option>
-          </select>
-          <input type="number" id="propagation-end-frame" min="0" aria-label="Propagate to frame" />
+          <label class="lv-action-label" for="propagation-end-frame">Propagate to:</label>
+          <button type="button" id="propagation-first-frame-button" class="lv-propagation-jump"
+                  title="Fill in the first frame" aria-label="Fill in the first frame">&#8676;</button>
+          <input type="number" id="propagation-end-frame" min="0" step="1"
+                 title="The frame to propagate to: back towards the start when it lies before the current frame, forward otherwise" />
+          <button type="button" id="propagation-last-frame-button" class="lv-propagation-jump"
+                  title="Fill in the last frame" aria-label="Fill in the last frame">&#8677;</button>
           <button type="button" id="propagate-button">Run</button>
           <button type="button" id="cancel-propagation-button" disabled>Cancel</button>
           <label class="lv-toggle-row" for="propagation-notify"

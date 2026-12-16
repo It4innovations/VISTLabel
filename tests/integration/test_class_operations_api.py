@@ -76,14 +76,6 @@ def _project_with_classes(api_client: TestClient) -> tuple[str, dict[str, str]]:
                 },
             )
     patch_frame(1, {"deactivate_object_id": ids["qr_b"]})
-    patch_frame(
-        0,
-        {
-            "occlusion_edges": [
-                {"occluder_object_id": ids["qr_a"], "occluded_object_id": ids["tube"]}
-            ]
-        },
-    )
     return project_id, ids
 
 
@@ -174,7 +166,6 @@ def test_delete_a_class_deletes_its_objects_and_masks_everywhere(
 
     frame0, frame1 = _frame(api_client, project_id, 0), _frame(api_client, project_id, 1)
     assert {o["object_id"] for o in frame0["objects"]} == {ids["tube"], ids["hand"]}
-    assert frame0["occlusion_edges"] == []  # qr_a was the occluder
     assert {o["object_id"] for o in frame1["objects"]} == {ids["tube"]}
     assert frame1["inactive_objects"] == []
 
@@ -199,7 +190,6 @@ def test_a_class_with_a_locked_object_cannot_be_deleted(
     assert {ids["qr_a"], ids["qr_b"]} <= set(_objects(api_client, project_id))
     frame0 = _frame(api_client, project_id, 0)
     assert ids["qr_a"] in {o["object_id"] for o in frame0["objects"]}
-    assert len(frame0["occlusion_edges"]) == 1
 
 
 def _delete_object(api_client: TestClient, project_id: str, object_id: str) -> None:
@@ -222,9 +212,6 @@ def _frame_objects(api_client: TestClient, project_id: str, frame_index: int) ->
     return {
         "objects": {o["object_id"]: o for o in frame["objects"]},
         "inactive": {o["object_id"] for o in frame["inactive_objects"]},
-        "edges": [
-            (e["occluder_object_id"], e["occluded_object_id"]) for e in frame["occlusion_edges"]
-        ],
     }
 
 
@@ -247,7 +234,7 @@ def test_restore_undoes_deleting_an_object(
     assert _labels(api_client, project_id) == [(0, "qr"), (1, "tube"), (2, "hand")]
     assert _objects(api_client, project_id)[ids["tube"]] == (1, "tube")
     after = [_frame_objects(api_client, project_id, i) for i in (0, 1)]
-    assert after == before  # masks, and the qr_a-in-front-of-tube edge
+    assert after == before
 
     # Undone once; there is nothing left to restore.
     assert _restore(api_client, project_id, ids["tube"]).status_code == 409
@@ -271,18 +258,6 @@ def test_restore_undoes_deleting_a_whole_class(
     after = [_frame_objects(api_client, project_id, i) for i in (0, 1)]
     assert after == before  # incl. qr_b still inactive on frame 1
 
-
-def test_restore_skips_edges_to_objects_gone_since(
-    api_client: TestClient, ffmpeg_binaries: FfmpegBinaries
-) -> None:
-    project_id, ids = _project_with_classes(api_client)
-    _delete_object(api_client, project_id, ids["qr_a"])
-    _delete_object(api_client, project_id, ids["tube"])
-
-    assert _restore(api_client, project_id, ids["tube"]).status_code == 200
-    assert _frame_objects(api_client, project_id, 0)["edges"] == []
-    assert _restore(api_client, project_id, ids["qr_a"]).status_code == 200
-    assert _frame_objects(api_client, project_id, 0)["edges"] == [(ids["qr_a"], ids["tube"])]
 
 
 def test_restore_gives_a_new_id_to_a_class_whose_id_was_taken(

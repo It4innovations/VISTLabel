@@ -31,7 +31,7 @@ In scope:
 - a single-machine web application (FastAPI server + browser UI) storing everything on the local filesystem;
 - one video per project; any number of projects per workspace;
 - one user account per installation, with browser sessions;
-- optional GPU model backends (SAM 2.1, SAM 3, YOLO + SAM) and an always-available deterministic CPU test backend (`fake`).
+- optional GPU model backends (SAM 2.1, SAM 3, YOLO + SAM) and a deterministic CPU test backend (`fake`), off unless `runtime.enable_fake_backend` is set.
 
 Out of scope (not implemented in 1.0.0):
 
@@ -87,8 +87,8 @@ The core workflow connecting the use cases:
 | UC-07 | Find objects by text (SAM 3) | Annotator | Type a description → **Find in this frame** → pick a match → confirm class → **Accept as new object**. | FR-SEG-07..08 |
 | UC-08 | Automatic pre-annotation (YOLO + SAM) | Annotator | **Auto** → list of frames → background job creates objects and masks. | FR-SEG-09..10 |
 | UC-09 | Correct a mask with brush/eraser | Annotator | Brush or eraser strokes; each stroke is saved on release; undo/redo. | FR-BRU-01..05 |
-| UC-10 | Annotate an occluded object | Annotator | Shift+click adds a separate visible part; optionally record the occluder. | FR-OCC-01..05 |
-| UC-11 | Propagate masks through the video | Annotator | Choose direction and end frame → **Run** → progress → **Propagation complete**; pause/resume/cancel in **Runs**. | FR-PRP-01..12 |
+| UC-10 | Annotate an occluded object | Annotator | Shift+click adds a separate visible part. | FR-OCC-01..04 |
+| UC-11 | Propagate masks through the video | Annotator | Enter the end frame (**⇤** / **⇥** fill in the first / last) → **Run** → progress → **Propagation complete**; pause/resume/cancel in **Runs**. | FR-PRP-01..12 |
 | UC-12 | Review doubtful frames | Annotator | **Queue** tab → jump to frame → fix → **Solved**; or mark all annotated frames reviewed. | FR-REV-01..07 |
 | UC-13 | Assign train/val splits | Annotator | **Splits** tab → add ranges → **Save splits**. | FR-SPL-01..04 |
 | UC-14 | Export a dataset | Annotator | **Export** → frames, annotation type, layout, image format, negatives, multi-part policy → **Start export** → **Download ZIP**. | FR-EXP-01..14 |
@@ -143,7 +143,7 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 | FR-OBJ-05 | Deleting a class shall delete all its objects and their masks on every frame after confirmation; a class with a locked object cannot be deleted. | S |
 | FR-OBJ-06 | Changing an object's class shall relabel the object on every frame. A class no other object uses leaves the class list. | S |
 | FR-OBJ-07 | A locked object shall not be deletable (alone or with its class) until unlocked; editing, hiding and deactivating remain possible. | S |
-| FR-OBJ-08 | Deleting an object (or a class) shall be undoable: the record, its masks and occlusion edges on every frame and its class position are kept in `annotations/deleted_objects/` (retention 7 days) and restored by `POST …/objects/restore`. | S |
+| FR-OBJ-08 | Deleting an object (or a class) shall be undoable: the record, its masks on every frame and its class position are kept in `annotations/deleted_objects/` (retention 7 days) and restored by `POST …/objects/restore`. | S |
 | FR-OBJ-09 | Per frame, an object shall be deactivatable/activatable: the mask moves to `inactive_objects` (not exported, not rendered, not queued; a propagation run over the frame replaces it unless `overwrite_manual_masks` is false) and is restored exactly on activation. | M |
 | FR-OBJ-10 | Per frame, an object's mask shall be hideable in the view only (still saved and exported). | S |
 | FR-OBJ-11 | An optional elongated-axis hint (polyline) shall be storable per object as metadata; it never changes the mask. | S |
@@ -180,14 +180,13 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 | FR-OCC-01 | One object shall be able to have a visible mask with several disconnected parts and still be one instance. | M |
 | FR-OCC-02 | Shift+click with a point tool shall add a separate visible part to the saved mask (the saved mask is sent as `previous_mask_png_base64` and unioned with the new prompt). | M |
 | FR-OCC-03 | The occlusion state shall be derived from the mask topology on every save, never set by the client: 0 parts → `fully_occluded`, 1 → `visible`, ≥ 2 → `partially_occluded`. | M |
-| FR-OCC-04 | The annotator shall record which object occludes which on a frame (`occlusion_edges`, relation `in_front_of`); this is metadata and changes no mask or export. | S |
-| FR-OCC-05 | Export shall handle multi-part masks explicitly (see FR-EXP-07); the canonical mask is never modified. | M |
+| FR-OCC-04 | Export shall handle multi-part masks explicitly (see FR-EXP-07); the canonical mask is never modified. | M |
 
 ### 4.7 Propagation runs (FR-PRP)
 
 | ID | Requirement | Prio |
 | --- | --- | --- |
-| FR-PRP-01 | The annotator shall propagate masks from the current frame **forward** or **backward** to a chosen end frame with the selected backend (`POST …/propagate`, HTTP 202 with `job_id` and `run_id`). The UI submits every object that has a saved mask on the current frame. | M |
+| FR-PRP-01 | The annotator shall propagate masks from the current frame to a chosen end frame with the selected backend (`POST …/propagate`, HTTP 202 with `job_id` and `run_id`): **backward** when the end frame lies before the current frame, **forward** otherwise. The UI sends no direction and lets the server derive it; a `direction` given explicitly that cannot reach the end frame is rejected with HTTP 422. The UI submits every object that has a saved mask on the current frame. | M |
 | FR-PRP-02 | Propagation shall run as a background job outside the web request, bounded by `runtime.maximum_concurrent_gpu_jobs` (default 1) across all projects. | M |
 | FR-PRP-03 | Before starting, the backend session shall be re-seeded from the saved masks on the start frame; a mask that propagation did not produce (hand correction, accepted click) is a fresh seed – the backend first forgets the object. | M |
 | FR-PRP-04 | The range shall be processed in chunks of `tracking.default_chunk_frames` frames (default 200; overridable per request). Consecutive chunks share their boundary frame. | M |
@@ -267,6 +266,8 @@ Priorities: **M** = must (core workflow), **S** = should (supporting function). 
 | FR-SYS-06 | The version shall be defined once (`pyproject.toml`) and reported by `vistlabel version`, `vistlabel --version`, `/api/v1/version`, `/api/v1/health` and the System status dialog. | S |
 | FR-SYS-07 | `/help` shall serve the user guide (rendered locally from `docs/user-guide.md`, HTML-escaped, with its screenshots from `docs/images/`), including the keyboard-shortcut table generated from one registry (`static/help/shortcuts.json`); no Help text is shown twice. | S |
 | FR-SYS-08 | The UI shall offer a dark and a light theme, remembered by the browser. | S |
+| FR-SYS-09 | At startup the server shall check the installation (workspace writable, FFmpeg, installed versions of the libraries required by `pyproject.toml`, the `gpu` extra and PyTorch's GPU while a model backend is enabled, every enabled backend and the default one), log every problem found and list them, as errors or warnings with what to do, at the top of the Projects page. | S |
+| FR-SYS-10 | The server shall look for a newer release of `updates.repository` (GitHub, default `It4innovations/VISTLabel`) at startup and every `updates.interval_hours` (default 24) in the background, log a newer one and announce it on the Projects page with a link to its release notes; it shall be possible to switch this off (`updates.check: false`), and a failed check shall not affect the application. | S |
 
 ---
 
@@ -317,7 +318,7 @@ Module paths are relative to `src/vistlabel/`; test paths relative to `tests/`. 
 | FR-PRJ-11, -12, -14 | `projects/store.py`, `annotations/frames_service.py` (`count_frame_progress`), `api/projects.py` (`patch_project`), `templates/index.html` | `integration/test_project_progress.py`, `integration/test_projects_api.py` (`test_status_*`), `integration/test_project_store.py` |
 | FR-PRJ-13 | `projects/store.py` (`delete`), `persistence/safety.py`, `segmentation/sessions.py` | `integration/test_security_path_traversal.py`, `unit/test_path_traversal_safety.py` |
 | FR-IMP-01..07 | `api/dataset_imports.py`, `imports/archive.py`, `imports/coco_reader.py`, `imports/yolo_reader.py`, `imports/service.py` | `unit/test_dataset_import.py`, `integration/test_dataset_import_api.py` |
-| FR-OBJ-01..07, -11 | `api/objects.py`, `api/projects.py` (labels), `annotations/objects_service.py`, `domain/labels.py`, `domain/objects.py` | `integration/test_class_operations_api.py`, `integration/test_annotation_workflow.py` (`test_object_lifecycle_*`, `test_locked_object_*`, `test_a_class_leaves_the_list_with_its_last_object`), `integration/test_multipart_and_review.py::test_geometry_hint_*`, B `browser/test_annotation.py` |
+| FR-OBJ-01..07, -11 | `api/objects.py`, `api/projects.py` (labels), `annotations/objects_service.py`, `domain/labels.py`, `domain/objects.py` | `integration/test_class_operations_api.py`, `integration/test_annotation_workflow.py` (`test_object_lifecycle_*`, `test_locked_object_*`, `test_a_class_leaves_the_list_with_its_last_object`), `integration/test_multipart_and_review.py::test_geometry_hint_*`, B `browser/test_annotation.py`, B `browser/test_multipart_and_review.py` (axis hint) |
 | FR-OBJ-08 | `annotations/objects_service.py` (`delete_object`, `restore_objects`) | `integration/test_class_operations_api.py` (`test_restore_*`) |
 | FR-OBJ-09, -10 | `api/frame_annotations.py` (`deactivate_object_id`, `activate_object_id`, `all_objects_active`), `static/js/annotation-canvas.js` | `integration/test_tracking_runs_api.py::test_object_inactive_on_a_frame_stays_inactive_when_not_overwriting`, B `browser/test_hide_on_frame.py` |
 | FR-SEG-01, -05 | `segmentation/registry.py`, `segmentation/base.py`, `segmentation/_stub.py`, `api/health.py` | `unit/test_stub_backends.py`, `unit/test_sam21_backend_config.py`, `unit/test_sam3_backend_config.py`, `integration/test_annotation_workflow.py` (`test_segment_with_unknown_backend_returns_404`, `…unavailable_backend_returns_409`) |
@@ -326,8 +327,8 @@ Module paths are relative to `src/vistlabel/`; test paths relative to `tests/`. 
 | FR-SEG-07, -08 | `api/segmentation.py` (`segment_concept`), `segmentation/sam3.py`, `static/js/concept-search.js` | `integration/test_concept_segmentation_api.py`, B `browser/test_concept_search.py` |
 | FR-SEG-09, -10 | `api/auto_preannotate.py`, `segmentation/yolo_sam.py`, `segmentation/yolo_detector.py`, `segmentation/yolo_class_mapping.py` | `integration/test_auto_preannotate_api.py`, `unit/test_yolo_sam_orchestration.py`, `unit/test_yolo_class_mapping.py`, G `model_contract/test_yolo_sam_real.py` |
 | FR-BRU-01..05 | `api/frame_annotations.py` (`patch_frame_annotations`), `annotations/png_mask.py`, `annotations/frames_service.py`, `persistence/rle.py`, `static/js/annotation-canvas.js` | `unit/test_png_mask.py`, `unit/test_rle.py`, `unit/test_frames_service.py`, `integration/test_annotation_workflow.py` (`test_patch_frame_annotation_with_stale_revision_conflicts`, `…_rejects_malformed_mask`), B `browser/test_annotation.py` (`test_brush_edit_autosaves_and_undo_reverts`, `test_right_drag_with_the_brush_erases`) |
-| FR-OCC-01..04 | `annotations/occlusion.py`, `api/segmentation.py` (`previous_mask_png_base64`), `api/frame_annotations.py` (`occlusion_edges`), `persistence/rle.py` (`count_connected_components`) | `unit/test_occlusion.py`, `integration/test_multipart_and_review.py`, `integration/test_pipette_occlusion_fixture.py`, B `browser/test_multipart_and_review.py`, G `model_contract/test_sam21_pipette_occlusion.py` |
-| FR-OCC-05, FR-EXP-07 | `exports/yolo_writer.py`, `exports/polygon.py` | `unit/test_yolo_writer.py`, `unit/test_export_polygon.py`, `integration/test_exports_api.py` (`test_export_minimal_bridge_*`, `test_export_strict_error_*`, `test_export_split_components_*`) |
+| FR-OCC-01..03 | `annotations/occlusion.py`, `api/segmentation.py` (`previous_mask_png_base64`), `persistence/rle.py` (`count_connected_components`) | `unit/test_occlusion.py`, `integration/test_multipart_and_review.py`, `integration/test_pipette_occlusion_fixture.py`, G `model_contract/test_sam21_pipette_occlusion.py` |
+| FR-OCC-04, FR-EXP-07 | `exports/yolo_writer.py`, `exports/polygon.py` | `unit/test_yolo_writer.py`, `unit/test_export_polygon.py`, `integration/test_exports_api.py` (`test_export_minimal_bridge_*`, `test_export_strict_error_*`, `test_export_split_components_*`) |
 | FR-PRP-01..05 | `api/propagation.py` (`start_propagation`, `_chunk_ranges`, `_run_chunked_propagation`), `jobs/manager.py`, `tracking/manifests.py` | `unit/test_chunk_ranges.py`, `unit/test_job_manager.py`, `unit/test_tracking_manifests.py`, `integration/test_propagation_api.py`, `integration/test_tracking_runs_api.py::test_propagate_completes_in_multiple_chunks_and_manifest_reflects_it`, B `browser/test_propagation.py` |
 | FR-PRP-06..08 | `api/propagation.py` (pause/resume/cancel), `jobs/manager.py` (`recover_interrupted_jobs`), `tracking/manifests.py` (`recover_interrupted_runs`), `projects/store.py` | `integration/test_tracking_runs_api.py` (`test_resume_continues_from_last_completed_frame`, `test_cancel_of_interrupted_run_is_a_rollback`, `test_startup_recovery_marks_orphaned_running_manifest_interrupted`, `test_resume_of_a_running_run_is_rejected`), `integration/test_tracking_stress.py` |
 | FR-PRP-09 | `api/propagation.py` (`_run_chunked_propagation`) | `integration/test_tracking_runs_api.py` (`test_manual_mask_in_the_range_is_overwritten_by_default`, `test_object_inactive_on_a_frame_in_the_range_is_overwritten_by_default`, `test_start_frame_seed_is_never_overwritten`, `test_object_deactivated_on_the_start_frame_is_rejected`, `test_manual_mask_is_protected_from_propagation_overwrite`, `test_object_inactive_on_a_frame_stays_inactive_when_not_overwriting`, `test_progress_advances_over_protected_frames`) |
@@ -339,6 +340,8 @@ Module paths are relative to `src/vistlabel/`; test paths relative to `tests/`. 
 | FR-EXP-01..06, -08..14 | `api/exports.py`, `exports/service.py`, `exports/frame_selection.py`, `exports/coco_writer.py`, `exports/yolo_writer.py`, `validation/engine.py` | `unit/test_coco_writer.py`, `unit/test_yolo_writer.py`, `unit/test_frame_selection.py`, `unit/test_validation_engine.py`, `integration/test_exports_api.py` (14 tests), B `browser/test_export_and_boxes.py` |
 | FR-AUTH-01..03, -10 | `main.py` (CLI), `auth/account.py`, `auth/passwords.py`, `auth/sessions.py` | `unit/test_auth.py`, `integration/test_auth_api.py` (`test_cli_set_password_status_and_revoke`, `test_password_never_appears_in_logs`) |
 | FR-AUTH-04..09 | `auth/middleware.py`, `api/auth.py`, `api/pages.py`, `auth/sessions.py` (`LoginRateLimiter`) | `integration/test_auth_api.py` (`test_unauthenticated_api_is_rejected_and_pages_redirect`, `test_login_sets_httponly_cookie_and_logout_clears_it`, `test_login_page_never_redirects_off_site`, `test_secure_cookie_behind_https`, `test_invalid_credentials_and_rate_limit`, `test_csrf_header_is_required_for_state_changes`, `test_no_account_configured_redirects_to_setup`, `test_session_survives_process_restart`), B `browser/test_smoke.py` |
+| FR-SYS-09 | `diagnostics/startup.py`, `main.py` (lifespan), `templates/index.html` | `unit/test_startup_check.py`, `integration/test_api.py::test_projects_page_*problems*` |
+| FR-SYS-10 | `updates.py`, `main.py` (lifespan), `templates/index.html` | `unit/test_updates.py`, `integration/test_api.py::test_projects_page_announces_a_newer_release` |
 | FR-SYS-01..06 | `api/health.py`, `diagnostics/system.py`, `diagnostics/models.py`, `templates/_metrics_dialog.html` | `integration/test_api.py` (`test_health_*`, `test_version_*`, `test_models_*`, `test_metrics_*`), `integration/test_auth_api.py::test_cli_version`, `unit/test_settings.py` |
 | FR-SYS-07, -08 | `api/help.py`, `help/markdown.py`, `help/shortcuts.py`, `static/js/theme.js` | `unit/test_help.py`, `integration/test_help_pages.py`, B `browser/test_help.py` |
 | NFR-05, NFR-06 | `persistence/atomic.py`, `persistence/migrations.py`, `persistence/locks.py`, `persistence/jsonl.py`, `projects/store.py` | `unit/test_atomic_writes.py`, `unit/test_migrations.py`, `unit/test_project_lock.py`, `unit/test_jsonl.py`, `integration/test_project_store.py` |

@@ -41,7 +41,14 @@ class RuntimeSettings(BaseModel):
     cuda_device: str = "auto"
     default_dtype: str = "float16"
     maximum_concurrent_gpu_jobs: int = 1
-    default_backend: str = "fake"
+    #: Backend a project starts on until the operator picks another.
+    default_backend: str = "sam3"
+    #: The ``fake`` backend is a development/testing stub: its "masks" are
+    #: the seed shifted 2 px per frame, never anything read from the video.
+    #: Off by default, so a workstation whose real models are unavailable
+    #: (e.g. torch missing from the venv) cannot fall back to it and write
+    #: synthetic masks into a real project.
+    enable_fake_backend: bool = False
     #: Directory containing ffmpeg/ffprobe binaries, checked before PATH.
     #: Lets a workstation with ffmpeg installed outside PATH run without a
     #: system-wide PATH edit.
@@ -132,6 +139,17 @@ class SecuritySettings(BaseModel):
     login_rate_window_seconds: int = 300
 
 
+class UpdatesSettings(BaseModel):
+    """Whether the server looks for a newer release (see ``updates.py``).
+    The check asks the public GitHub API once at startup and then every
+    ``interval_hours``; it sends nothing but the request itself."""
+
+    check: bool = True
+    #: GitHub repository whose latest release is compared, ``owner/name``.
+    repository: str = "It4innovations/VISTLabel"
+    interval_hours: float = Field(default=24.0, gt=0)
+
+
 class AppSettings(BaseSettings):
     """Root application settings.
 
@@ -155,6 +173,7 @@ class AppSettings(BaseSettings):
     export: ExportSettings = Field(default_factory=ExportSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
+    updates: UpdatesSettings = Field(default_factory=UpdatesSettings)
 
     @classmethod
     def settings_customise_sources(

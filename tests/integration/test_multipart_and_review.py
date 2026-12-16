@@ -1,16 +1,19 @@
 # Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
 # SPDX-License-Identifier: MIT
 
-"""Occlusion-state derivation, review-reason auto-flagging, geometry
-hints, and occlusion edges, exercised through the real API."""
+"""Occlusion-state derivation, review-reason auto-flagging and geometry
+hints, exercised through the real API."""
 
 from __future__ import annotations
 
+import json
 import time
 
 from fastapi.testclient import TestClient
 
 from tests.conftest import create_project_with_video
+from vistlabel.persistence.paths import frame_annotation_path, project_dir
+from vistlabel.settings import AppSettings
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
 
@@ -213,30 +216,33 @@ def test_geometry_hint_can_be_set_and_cleared_on_an_object(
     assert cleared["geometry_hint"] is None
 
 
-def test_occlusion_edges_can_be_set_on_a_frame(
-    api_client: TestClient, ffmpeg_binaries: FfmpegBinaries
+def test_frame_file_with_occlusion_edges_from_an_older_version_still_loads(
+    api_client: TestClient, app_settings: AppSettings, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
-    project_id = create_project_with_video(api_client, "occlusion edges test")["project_id"]
+    """The Occluder control is gone; frame files it wrote keep their
+    ``occlusion_edges`` until the frame is next saved, which drops them."""
+    project_id = create_project_with_video(api_client, "old occlusion edges")["project_id"]
     glove_id = _create_object(api_client, project_id, label_id=4)
     pipette_id = _create_object(api_client, project_id, label_id=3)
+    url = f"/api/v1/projects/{project_id}/frames/0/annotations"
+    api_client.patch(url, json={"expected_revision": 0, "review_comment": "seen"})
+    path = frame_annotation_path(project_dir(app_settings.workspace.root, project_id), 0)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["occlusion_edges"] = [
+        {
+            "occluder_object_id": glove_id,
+            "occluded_object_id": pipette_id,
+            "relation": "in_front_of",
+        }
+    ]
+    path.write_text(json.dumps(data), encoding="utf-8")
 
-    updated = api_client.patch(
-        f"/api/v1/projects/{project_id}/frames/0/annotations",
-        json={
-            "expected_revision": 0,
-            "occlusion_edges": [
-                {
-                    "occluder_object_id": glove_id,
-                    "occluded_object_id": pipette_id,
-                    "relation": "in_front_of",
-                }
-            ],
-        },
-    ).json()
+    frame = api_client.get(url).json()
+    assert frame["review_comment"] == "seen"
+    assert "occlusion_edges" not in frame
 
-    assert len(updated["occlusion_edges"]) == 1
-    assert updated["occlusion_edges"][0]["occluder_object_id"] == glove_id
-    assert updated["occlusion_edges"][0]["occluded_object_id"] == pipette_id
-
-    refetched = api_client.get(f"/api/v1/projects/{project_id}/frames/0/annotations").json()
-    assert refetched["occlusion_edges"][0]["occluder_object_id"] == glove_id
+    saved = api_client.patch(
+        url, json={"expected_revision": frame["revision"], "review_status": "reviewed"}
+    )
+    assert saved.status_code == 200, saved.text
+    assert "occlusion_edges" not in json.loads(path.read_text(encoding="utf-8"))
