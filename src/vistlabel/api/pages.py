@@ -44,6 +44,7 @@ def index(request: Request) -> HTMLResponse:
             "projects": projects,
             "asset_version": asset_version(),
             "startup_problems": startup_problems(request.app),
+            "available_update": request.app.state.update_checker.available,
         },
     )
 

@@ -231,6 +231,15 @@ them except the CLI also show the commit the server runs from, with `-dirty`
 when tracked files were changed locally. That is how to tell two
 installations apart between releases.
 
+The server also looks for a newer release: at startup and then every 24
+hours it asks the GitHub API (`api.github.com`) for the latest release of
+`It4innovations/VISTLabel`, and when one is newer than the running
+version, the Projects page says so with a link to its release notes. To
+update a checkout, `git pull`, rerun the `pip install -e` command you
+installed with, and restart the server. Without internet access the check
+fails quietly; switch it off with `updates.check: false` (see
+`config/app.example.yaml`).
+
 Releases are made with
 [release-please](https://github.com/googleapis/release-please) from the
 [Conventional Commits](https://www.conventionalcommits.org/) on `main`:

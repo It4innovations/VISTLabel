@@ -44,6 +44,7 @@ from vistlabel.projects.store import ProjectStore
 from vistlabel.segmentation.registry import build_registry
 from vistlabel.segmentation.sessions import BackendSessionManager
 from vistlabel.settings import AppSettings, load_settings
+from vistlabel.updates import UpdateChecker
 from vistlabel.version import package_version
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -63,7 +64,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Before the first request: a broken installation shows up in the log
     # at once and on the Projects page, not when someone first segments.
     startup_problems(app)
+    app.state.update_checker.start()
     yield
+    app.state.update_checker.stop()
 
 
 def create_app(settings: AppSettings | None = None) -> FastAPI:
@@ -73,6 +76,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     app = FastAPI(title="VISTLabel", version=package_version(), lifespan=_lifespan)
     app.state.started_at_monotonic = time.monotonic()
     app.state.startup_problems = None
+    app.state.update_checker = UpdateChecker(settings.updates)
     app.state.settings = settings
     app.state.registry = build_registry(settings)
     app.state.accounts = AccountStore(settings.workspace.root)

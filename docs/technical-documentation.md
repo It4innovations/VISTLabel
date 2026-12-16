@@ -57,6 +57,7 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | Package / module | Responsibility |
 | --- | --- |
 | `main.py` | `create_app()` application factory; `vistlabel` CLI (`serve`, `version`, `auth set-password|status|revoke-sessions`). |
+| `updates.py` | `UpdateChecker`: a daemon thread started by the app's lifespan that asks the GitHub API for `updates.repository`'s latest release at startup and every `updates.interval_hours`; a newer one is logged and announced on the Projects page. Failures (offline) are logged and otherwise ignored. |
 | `version.py` | `version_label()`: package version plus the commit of the git checkout (`-dirty` with local changes), shown in the Projects page header and `/api/v1/health`. |
 | `settings.py` | `AppSettings` (pydantic-settings): YAML file + `VISTLABEL_<SECTION>__<KEY>` environment overrides; rejects the removed `auth` section and the renamed `models.sam31` key. |
 | `logging_config.py` | JSON log formatter (stdlib only). |
@@ -436,6 +437,7 @@ An import never replaces a project. The report says whether the project the arch
 | `security.session_timeout_minutes` | 120 | Sliding session timeout |
 | `security.secure_cookies` | false | `Secure` cookie flag |
 | `security.login_rate_limit` / `login_rate_window_seconds` | 10 / 300 | Failed sign-in limit |
+| `updates.check` / `repository` / `interval_hours` | true / `It4innovations/VISTLabel` / 24 | Look for a newer release on GitHub (`GET api.github.com/repos/<repository>/releases/latest`) |
 
 ---
 

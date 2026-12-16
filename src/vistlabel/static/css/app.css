@@ -347,6 +347,34 @@ a:hover {
   padding: 24px 16px 64px;
 }
 
+/* a newer release is out (updates.py) */
+.lv-update-notice {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  background: var(--lv-primary-fade);
+  border: 1px solid var(--lv-primary);
+  border-radius: var(--lv-radius);
+}
+
+.lv-update-notice h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.lv-update-notice p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.lv-update-notice a {
+  margin-left: 6px;
+  color: var(--lv-primary-hover);
+}
+
+.lv-update-notice .lv-hint {
+  margin-top: 6px;
+}
+
 /* problems found when the server started (diagnostics/startup.py) */
 .lv-startup-problems {
   margin-bottom: 20px;

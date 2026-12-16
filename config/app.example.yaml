@@ -107,3 +107,12 @@ security:
   secure_cookies: false            # true behind HTTPS
   login_rate_limit: 10             # failed attempts per client ...
   login_rate_window_seconds: 300   # ... within this window
+
+# Look for a newer VISTLabel release: the server asks the public GitHub API
+# (api.github.com) once at startup and then every interval_hours, and the
+# Projects page says when one is out. Set check: false on a machine without
+# internet access or that must not contact GitHub.
+updates:
+  check: true
+  repository: It4innovations/VISTLabel
+  interval_hours: 24

@@ -58,6 +58,13 @@ the version this VISTLabel runs, with the commit it was installed from in
 brackets (`-dirty` when its files were changed locally). Compare it with a
 colleague's before you [hand a project over](#hand-a-project-to-someone-else).
 
+When a newer VISTLabel has been released, a box at the top of the page
+says so, with a **What's new** link to its release notes. To update, run
+`git pull` in the VISTLabel folder, then the same `pip install -e` command
+you installed it with, and restart VISTLabel. VISTLabel looks for a new
+release when it starts and then once a day; it needs internet access for
+that, and your administrator can switch it off (`updates.check`).
+
 Each card has:
 
 - a **status** list (New, In progress, Done, Archived): a label for your

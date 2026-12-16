@@ -139,6 +139,17 @@ class SecuritySettings(BaseModel):
     login_rate_window_seconds: int = 300
 
 
+class UpdatesSettings(BaseModel):
+    """Whether the server looks for a newer release (see ``updates.py``).
+    The check asks the public GitHub API once at startup and then every
+    ``interval_hours``; it sends nothing but the request itself."""
+
+    check: bool = True
+    #: GitHub repository whose latest release is compared, ``owner/name``.
+    repository: str = "It4innovations/VISTLabel"
+    interval_hours: float = Field(default=24.0, gt=0)
+
+
 class AppSettings(BaseSettings):
     """Root application settings.
 
@@ -162,6 +173,7 @@ class AppSettings(BaseSettings):
     export: ExportSettings = Field(default_factory=ExportSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
+    updates: UpdatesSettings = Field(default_factory=UpdatesSettings)
 
     @classmethod
     def settings_customise_sources(

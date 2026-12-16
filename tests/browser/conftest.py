@@ -17,6 +17,7 @@ from tests.conftest import (
     CSRF_HEADERS,
     TEST_PASSWORD,
     TEST_RUNTIME,
+    TEST_UPDATES,
     TEST_USERNAME,
     login,
     write_test_account,
@@ -27,7 +28,9 @@ from vistlabel.settings import AppSettings
 
 @pytest.fixture
 def live_server_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    settings = AppSettings(workspace={"root": tmp_path / "workspace"}, runtime=TEST_RUNTIME)
+    settings = AppSettings(
+        workspace={"root": tmp_path / "workspace"}, runtime=TEST_RUNTIME, updates=TEST_UPDATES
+    )
     write_test_account(settings.workspace.root)
     app = create_app(settings)
     config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")

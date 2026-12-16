@@ -32,6 +32,19 @@
   </header>
 
   <main class="lv-page">
+    {% if available_update %}
+    <section class="lv-update-notice" id="update-notice" aria-labelledby="update-notice-heading">
+      <h2 id="update-notice-heading">VISTLabel {{ available_update.latest_version }} is available</h2>
+      <p>
+        This is {{ available_update.current_version }}.
+        <a href="{{ available_update.url }}" target="_blank" rel="noopener noreferrer">What's new</a>
+      </p>
+      <p class="lv-hint">
+        To update, run <code>git pull</code> in the VISTLabel folder, then the same
+        <code>pip install -e</code> command as when installing, and restart VISTLabel.
+      </p>
+    </section>
+    {% endif %}
     {% if startup_problems %}
     <section class="lv-startup-problems" id="startup-problems" role="alert"
              aria-labelledby="startup-problems-heading">

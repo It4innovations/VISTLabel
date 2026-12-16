@@ -30,6 +30,9 @@ CSRF_HEADERS = {"X-Requested-With": "VISTLabel"}
 #: Test apps run on the ``fake`` backend, which production leaves off.
 TEST_RUNTIME = {"enable_fake_backend": True, "default_backend": "fake"}
 
+#: A test server must not ask GitHub for the latest release.
+TEST_UPDATES = {"check": False}
+
 #: The production Argon2id parameters cost ~0.1 s per hash and per verify.
 #: Verification reads the parameters from the hash itself, so an account
 #: written with a cheap hash signs in instantly -- hundreds of tests each
@@ -103,7 +106,9 @@ def ffmpeg_binaries() -> FfmpegBinaries:
 
 @pytest.fixture
 def app_settings(tmp_path: Path) -> AppSettings:
-    return AppSettings(workspace={"root": tmp_path / "workspace"}, runtime=TEST_RUNTIME)
+    return AppSettings(
+        workspace={"root": tmp_path / "workspace"}, runtime=TEST_RUNTIME, updates=TEST_UPDATES
+    )
 
 
 @pytest.fixture
