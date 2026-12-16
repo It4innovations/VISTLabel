@@ -243,15 +243,6 @@ def test_delete_removes_a_locked_propagated_mask_from_one_frame_only(
         == 1
     )
 
-    # "Remove here" in the list does the same on another frame.
-    page.fill("#frame-number-input", "5")
-    page.locator("#frame-number-input").press("Enter")
-    expect(page.locator("#frame-slider")).to_have_value("5", timeout=10_000)
-    page.locator("#object-list li .object-remove-here").click()
-    expect(page.locator("#status-line")).to_contain_text("from frame 5 only", timeout=10_000)
-    assert objects_on(5) == 0
-    assert objects_on(4) == 1
-
 
 def _seed_object_on_frame(page: Page, live_server_url: str, name: str, frame: int) -> str:
     project_id = create_project_via_requests(live_server_url, name)

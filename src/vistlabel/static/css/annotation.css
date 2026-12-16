@@ -237,10 +237,11 @@ body#annotation-body {
 }
 
 .tool-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
+  width: 42px;
   height: 38px;
   color: var(--lv-text);
   background: transparent;
@@ -252,6 +253,35 @@ body#annotation-body {
 .tool-button svg {
   width: 20px;
   height: 20px;
+  pointer-events: none;
+}
+
+/* Two-way tools (+/-, brush/eraser): left button / right button. */
+.tool-button .tool-pair {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.tool-button .tool-pair svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tool-button .tool-slash {
+  margin: 0 1px;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+/* The number key that picks the tool. */
+.tool-button .tool-key {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  font-size: 9px;
+  line-height: 1.2;
+  opacity: 0.6;
   pointer-events: none;
 }
 
@@ -494,18 +524,8 @@ body#annotation-body {
   line-height: 1;
 }
 
-.lv-brush-size {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.lv-brush-size input[type="range"] {
-  width: 120px;
-}
-
 #brush-radius-value {
-  min-width: 2.5em;
+  margin-left: 4px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--lv-text-secondary);
@@ -668,12 +688,6 @@ body#annotation-body {
   background: var(--lv-bg-hover);
   border: 1px solid var(--lv-border-light);
   border-radius: var(--lv-radius);
-  cursor: pointer;
-}
-
-#class-list li.active {
-  border-color: var(--lv-primary);
-  box-shadow: inset 3px 0 0 var(--lv-primary);
 }
 
 #class-list .class-color {
@@ -761,6 +775,14 @@ body#annotation-body {
   padding: 0 6px;
 }
 
+/* Add: a new object of this class -- the way objects are made. */
+#class-list button.class-add {
+  width: auto;
+  padding: 0 8px;
+  color: var(--lv-primary);
+  border-color: var(--lv-primary);
+}
+
 #class-list .class-merge-select {
   max-width: 45%;
   height: 24px;
@@ -833,12 +855,13 @@ body#annotation-body {
   overflow-wrap: anywhere;
 }
 
-/* Right-aligned button block: Class | Lock | Delete, with Deactivate | Hide
-   underneath when the object is on this frame. */
+/* Right-aligned button row: Class | Deactivate (when on this frame) |
+   Lock | Delete -- the class, this frame, then every frame. */
 #object-list .object-actions {
   margin-left: auto;
-  display: grid;
-  grid-template-columns: auto auto auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
 }
 
@@ -859,20 +882,6 @@ body#annotation-body {
   color: var(--lv-warning);
   border-color: var(--lv-warning-border);
   background: var(--lv-warning-bg);
-}
-
-/* "Class" turns the name into this text box, on the name's own row. */
-#object-list .object-class-input {
-  flex: 1 1 100%;
-  min-width: 0;
-  height: 24px;
-  padding: 0 6px;
-  font-family: inherit;
-  font-size: 12px;
-  color: var(--lv-text);
-  background: var(--lv-bg-inset);
-  border: 1px solid var(--lv-primary);
-  border-radius: var(--lv-radius);
 }
 
 #toggle-offframe-objects {
@@ -1325,7 +1334,8 @@ body#annotation-body {
 }
 
 
-/* Right click on a mask: pick its class. */
+/* Right click on a mask (or "Class" in the object list): Split / Merge,
+   then the classes. */
 .lv-class-menu {
   position: fixed;
   z-index: 1000;
@@ -1369,6 +1379,21 @@ body#annotation-body {
 
 .lv-class-menu button.current {
   font-weight: 600;
+}
+
+.lv-class-menu button.lv-class-menu-action {
+  font-weight: 600;
+}
+
+.lv-class-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lv-class-menu button.lv-class-menu-action + .lv-class-menu-heading {
+  margin-top: 4px;
+  border-top: 1px solid var(--lv-border-light);
+  padding-top: 8px;
 }
 
 .lv-class-menu button.current::after {

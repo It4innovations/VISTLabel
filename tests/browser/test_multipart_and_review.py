@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.browser.workspace_helpers import add_class, mask_object
+from tests.browser.workspace_helpers import add_class, mask_object, select_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -25,6 +25,7 @@ def test_axis_hint_can_be_drawn_and_saved(
     add_class(page, "pipette")
     mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
+    select_object(page)
 
     page.click('[data-tool="axis_hint"]')
     canvas = page.locator("#frame-canvas")
@@ -53,6 +54,7 @@ def test_axis_hint_can_be_deleted(
     add_class(page, "pipette")
     mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
+    select_object(page)
     delete_button = page.locator("#delete-axis-hint-button")
     expect(delete_button).to_be_disabled()
 

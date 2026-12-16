@@ -23,7 +23,7 @@
       "id": "undo",
       "keys": "Ctrl+Z",
       "scope": "workspace",
-      "description": "Undo the last brush or eraser stroke, or bring back a deleted object or class"
+      "description": "Undo the last brush stroke, merge, split or cut, or bring back a deleted object or class"
     },
     {
       "id": "redo",
@@ -32,58 +32,46 @@
       "description": "Redo"
     },
     {
-      "id": "tool.segment",
-      "keys": "S",
+      "id": "tool.select",
+      "keys": "1",
       "scope": "workspace",
-      "description": "Segment tool: left click masks an object of the active class, right click removes an area; each click is saved at once"
+      "description": "Select tool: click a mask to select it; right click a mask to split, merge or change the class"
     },
     {
-      "id": "tool.select",
-      "keys": "V",
+      "id": "tool.segment",
+      "keys": "2",
       "scope": "workspace",
-      "description": "Select tool: click a mask to select it"
+      "description": "Add / remove points (+/-): left click masks the selected object, right click removes an area; Confirm Mask (Enter) saves the mask"
     },
     {
       "id": "tool.brush",
-      "keys": "B",
+      "keys": "3",
       "scope": "workspace",
-      "description": "Brush tool (with nothing selected, a stroke starts a new object of the active class)"
-    },
-    {
-      "id": "tool.eraser",
-      "keys": "E",
-      "scope": "workspace",
-      "description": "Eraser tool"
-    },
-    {
-      "id": "tool.axis_hint",
-      "keys": "A",
-      "scope": "workspace",
-      "description": "Axis hint tool"
+      "description": "Brush / eraser: left-drag paints the selected object, right-drag erases"
     },
     {
       "id": "tool.cut",
-      "keys": "X",
+      "keys": "4",
       "scope": "workspace",
       "description": "Cut tool: drag a line across a mask to cut it into separate objects"
     },
     {
-      "id": "class.select",
-      "keys": "1 – 9",
+      "id": "tool.axis_hint",
+      "keys": "5",
       "scope": "workspace",
-      "description": "Make the 1st – 9th class active (new masks get it)"
+      "description": "Axis hint tool"
     },
     {
       "id": "object.finish",
       "keys": "Enter",
       "scope": "workspace",
-      "description": "Finish the object being clicked; the next click starts a new one"
+      "description": "Confirm Mask: save the mask the clicks made; the object stays selected"
     },
     {
       "id": "object.deselect",
       "keys": "Esc",
       "scope": "workspace",
-      "description": "Finish the object being clicked, else cancel a cut or axis hint, else clear the selection"
+      "description": "Refuse Mask: discard the mask the clicks made (not saved yet), else cancel a cut or axis hint, else clear the selection"
     },
     {
       "id": "object.merge",
@@ -96,12 +84,6 @@
       "keys": "Delete",
       "scope": "workspace",
       "description": "Delete the selected objects (Undo brings them back); a locked object only loses its mask on this frame"
-    },
-    {
-      "id": "object.hide",
-      "keys": "H",
-      "scope": "workspace",
-      "description": "Hide / show the selected object's mask on this frame (view only, still exported)"
     },
     {
       "id": "object.deactivate",
@@ -125,19 +107,19 @@
       "id": "point.positive",
       "keys": "Left click",
       "scope": "canvas",
-      "description": "With the segment tool: positive point (this belongs to the object)"
+      "description": "With the +/- tool: positive point on the selected object (this belongs to it)"
     },
     {
       "id": "point.negative",
       "keys": "Right click",
       "scope": "canvas",
-      "description": "With the segment tool, while clicking an object: negative point (this does not belong to the object)"
+      "description": "With the +/- tool, while clicking an object: negative point (this does not belong to it)"
     },
     {
       "id": "mask.class_menu",
       "keys": "Right click on a mask",
       "scope": "canvas",
-      "description": "Choose the object's class from the project's classes (with the select or cut tool, or the segment tool when no object is being clicked)"
+      "description": "Object menu: Split into parts (one object) or Merge (several of one class), then the classes -- picking one moves every selected object to it (with the select or cut tool, or the +/- tool when no object is being clicked)"
     },
     {
       "id": "select.add",
@@ -149,7 +131,7 @@
       "id": "brush.erase",
       "keys": "Right-drag",
       "scope": "canvas",
-      "description": "With the brush: erase instead of paint"
+      "description": "With the brush / eraser: erase instead of paint"
     },
     {
       "id": "view.zoom",
@@ -173,7 +155,7 @@
       "id": "edit.cancel",
       "keys": "Esc",
       "scope": "text field",
-      "description": "Cancel a class rename, class change or merge"
+      "description": "Cancel a class rename or merge"
     },
     {
       "id": "dialog.close",

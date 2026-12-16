@@ -1,8 +1,8 @@
 # Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
 # SPDX-License-Identifier: MIT
 
-"""Browser-driven per-frame actions: Deactivate/Activate and Hide/Show an
-object on one frame, the R shortcut, the review queue's Solved button, and
+"""Browser-driven per-frame actions: Deactivate/Activate an object on one
+frame, the R shortcut, the review queue's Solved button, and
 Delete/Restore frame."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.browser.workspace_helpers import add_class, mask_object
+from tests.browser.workspace_helpers import add_class, mask_object, select_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -34,6 +34,7 @@ def _open_with_one_object(page: Page, live_server_url: str, project_id: str) -> 
 def _accept_mask(page: Page) -> None:
     mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
+    select_object(page)
 
 
 _CANVAS_PIXELS = """() => {
@@ -143,37 +144,6 @@ def test_brush_on_a_deactivated_object_keeps_its_kept_mask(
     page.keyboard.press("d")
     expect(item).to_contain_text("[visible]", timeout=10_000)
     assert _frame(live_server_url, project_id)["objects"][0]["visible_mask_rle"] == saved_mask
-
-
-def test_hide_is_view_only(
-    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
-) -> None:
-    project_id = create_project_via_requests(live_server_url, "browser hide test")
-    _open_with_one_object(page, live_server_url, project_id)
-    item = page.locator("#object-list li")
-    _accept_mask(page)
-    before = _frame(live_server_url, project_id)
-    shown_pixels = page.evaluate(_CANVAS_PIXELS)
-
-    item.get_by_role("button", name="Hide", exact=True).click()
-    expect(page.locator("#status-line")).to_contain_text("Hidden on frame 0 (view only)")
-    expect(item).to_contain_text("[visible, hidden]")
-    hidden_pixels = page.evaluate(_CANVAS_PIXELS)
-    assert sum(a != b for a, b in zip(shown_pixels, hidden_pixels, strict=True)) > 0
-    # Nothing saved: the mask is still there for the export.
-    assert _frame(live_server_url, project_id) == before
-
-    # Only on this frame.
-    page.keyboard.press("ArrowRight")
-    expect(page.locator("#frame-slider")).to_have_value("1", timeout=10_000)
-    page.keyboard.press("ArrowLeft")
-    expect(page.locator("#frame-slider")).to_have_value("0", timeout=10_000)
-    expect(item).to_contain_text("[visible, hidden]")
-
-    page.keyboard.press("h")
-    expect(item).to_contain_text("[visible]")
-    expect(item).not_to_contain_text("hidden")
-    assert page.evaluate(_CANVAS_PIXELS) == shown_pixels
 
 
 def test_r_marks_reviewed_and_solved_clears_a_queue_entry(

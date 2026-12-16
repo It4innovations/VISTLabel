@@ -1,21 +1,23 @@
 # Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
 # SPDX-License-Identifier: MIT
 
-"""The workspace's click-to-mask flow and mask tools: left/right clicks
-refine one object and save at once, Enter starts the next one, objects of
-one class merge, a cut line splits a mask, propagation runs N frames
-forward, and more videos or images can be added to a project."""
+"""The workspace's click-to-mask flow and mask tools: Add next to a class
+makes an object, left/right clicks refine it and save at once, Enter
+finishes it; objects of one class merge, a mask splits into its parts or
+along a cut line (all undoable), the object menu on a right click, and
+more videos or images can be added to a project."""
 
 from __future__ import annotations
 
 import io
+import re
 
 import httpx
 import pytest
 from PIL import Image
 from playwright.sync_api import Page, expect
 
-from tests.browser.workspace_helpers import add_class, mask_object, open_workspace
+from tests.browser.workspace_helpers import add_class, add_object, mask_object, open_workspace
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -34,7 +36,7 @@ def _frame(base_url: str, project_id: str, index: int = 0) -> dict:
     ).json()
 
 
-def test_clicks_refine_one_object_and_enter_starts_the_next(
+def test_clicks_make_a_mask_that_done_saves(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
     project_id = create_project_via_requests(live_server_url, "click flow test")
@@ -42,37 +44,89 @@ def test_clicks_refine_one_object_and_enter_starts_the_next(
     add_class(page, "tube")
     canvas = page.locator("#frame-canvas")
     status = page.locator("#status-line")
+    done = page.locator("#confirm-mask-button")
 
+    add_object(page)
     canvas.click(position={"x": 20, "y": 20})
-    expect(status).to_contain_text("Saved tube", timeout=10_000)
-    expect(page.locator("#finish-object-button")).to_be_enabled()
-    first_mask = _frame(live_server_url, project_id)["objects"][0]["visible_mask_rle"]
+    expect(status).to_contain_text("tube", timeout=10_000)
+    expect(status).to_contain_text("not saved yet")
+    expect(done).to_be_enabled()
 
-    # Another left click adds to the same object, saved without accepting.
-    with page.expect_response(
-        lambda r: r.url.endswith("/annotations") and r.request.method == "PATCH"
-    ):
-        canvas.click(position={"x": 40, "y": 20})
+    # Another left click adds to the same mask; still nothing saved.
+    canvas.click(position={"x": 40, "y": 20})
     expect(page.locator("#point-layer .prompt-point")).to_have_count(2)
+    expect(status).to_contain_text("not saved yet", timeout=10_000)
+    assert _frame(live_server_url, project_id)["objects"] == []
+
+    # Confirm Mask (Enter) saves it; the object stays selected.
+    page.keyboard.press("Enter")
+    expect(status).to_contain_text("Saved tube", timeout=10_000)
+    expect(page.locator("#point-layer .prompt-point")).to_have_count(0)
+    expect(page.locator("#object-list li.selected")).to_have_count(1)
     frame = _frame(live_server_url, project_id)
     assert len(frame["objects"]) == 1
-    assert frame["objects"][0]["visible_mask_rle"] != first_mask
     assert frame["objects"][0]["connected_component_count"] == 2
+    assert frame["objects"][0]["source"] == "fake_interactive"
 
-    page.keyboard.press("Enter")
-    expect(page.locator("#point-layer .prompt-point")).to_have_count(0)
+    # Esc clears the selection; a click then makes nothing.
+    page.keyboard.press("Escape")
+    expect(page.locator("#object-list li.selected")).to_have_count(0)
+    canvas.click(position={"x": 50, "y": 50})
+    expect(status).to_contain_text("press Add next to a class")
+
     mask_object(page, 50, 50)
     objects = _objects(live_server_url, project_id)
     assert [o["label_name"] for o in objects] == ["tube", "tube"]
     assert len(_frame(live_server_url, project_id)["objects"]) == 2
 
-    # A right click alone starts nothing: it removes from an object.
+    # A right click alone starts nothing: it removes from the object.
+    add_object(page)
     canvas.click(position={"x": 30, "y": 50}, button="right")
-    expect(status).to_contain_text("Left-click an object")
-    assert len(_objects(live_server_url, project_id)) == 2
+    expect(status).to_contain_text("Left-click the object")
+    assert len(_frame(live_server_url, project_id)["objects"]) == 2
 
 
-def test_merge_two_objects_of_one_class(
+def test_esc_or_moving_on_discards_a_mask_not_saved_with_done(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    project_id = create_project_via_requests(live_server_url, "discard flow test")
+    open_workspace(page, live_server_url, project_id)
+    add_class(page, "tube")
+    mask_object(page, 20, 20)
+    saved = _frame(live_server_url, project_id)["objects"]
+    canvas = page.locator("#frame-canvas")
+    status = page.locator("#status-line")
+
+    # Re-masking a saved object: Esc keeps the saved mask, and the object.
+    page.locator("#object-list li span:not(.object-swatch)").first.click()
+    canvas.click(position={"x": 45, "y": 45})
+    expect(status).to_contain_text("not saved yet", timeout=10_000)
+    page.keyboard.press("Escape")
+    expect(status).to_contain_text("Refused the clicked mask")
+    expect(page.locator("#object-list li.selected")).to_have_count(1)
+    assert _frame(live_server_url, project_id)["objects"] == saved
+
+    # The Refuse Mask button does the same as Esc.
+    canvas.click(position={"x": 45, "y": 45})
+    expect(status).to_contain_text("not saved yet", timeout=10_000)
+    page.click("#refuse-mask-button")
+    expect(status).to_contain_text("Refused the clicked mask")
+    expect(page.locator("#refuse-mask-button")).to_be_disabled()
+    assert _frame(live_server_url, project_id)["objects"] == saved
+
+    # Propagation waits for a confirmed mask; moving to another frame
+    # discards the clicked one.
+    canvas.click(position={"x": 45, "y": 45})
+    expect(status).to_contain_text("not saved yet", timeout=10_000)
+    page.click("#propagate-button")
+    expect(status).to_contain_text("Confirm the clicked mask (Enter) or refuse it (Esc) first")
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#frame-slider")).to_have_value("1", timeout=10_000)
+    expect(page.locator("#confirm-mask-button")).to_be_disabled()
+    assert _frame(live_server_url, project_id)["objects"] == saved
+
+
+def test_merge_and_split_can_be_undone_and_redone(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
     project_id = create_project_via_requests(live_server_url, "merge objects test")
@@ -81,25 +135,43 @@ def test_merge_two_objects_of_one_class(
     mask_object(page, 15, 15)
     mask_object(page, 45, 45)
     items = page.locator("#object-list li")
+    status = page.locator("#status-line")
     expect(items).to_have_count(2)
     merge = page.locator("#merge-objects-button")
     expect(merge).to_be_disabled()
+    masks = _frame(live_server_url, project_id)["objects"]
+    before = sorted(repr(o["visible_mask_rle"]) for o in masks)
 
-    # The second is selected; Shift+click adds the first.
-    items.nth(0).locator("span:not(.object-swatch)").first.click(modifiers=["Shift"])
+    # Click selects one, Shift+click adds another.
+    items.nth(0).locator("span:not(.object-swatch)").first.click()
+    items.nth(1).locator("span:not(.object-swatch)").first.click(modifiers=["Shift"])
     expect(page.locator("#object-list li.selected")).to_have_count(2)
     expect(merge).to_be_enabled()
     page.keyboard.press("j")
-    expect(page.locator("#status-line")).to_contain_text("Merged 2 objects", timeout=10_000)
+    expect(status).to_contain_text("Merged 2 objects", timeout=10_000)
     expect(items).to_have_count(1)
     frame = _frame(live_server_url, project_id)
     assert len(frame["objects"]) == 1
     assert frame["objects"][0]["connected_component_count"] == 2
 
-    # Two parts again with "Split into parts".
-    page.click("#split-object-button")
-    expect(page.locator("#status-line")).to_contain_text("Split into 2 objects", timeout=10_000)
+    # Undo splits them again, as they were; Redo merges again.
+    page.keyboard.press("Control+z")
+    expect(status).to_contain_text("Undid the merge of 2 objects", timeout=10_000)
     expect(items).to_have_count(2)
+    after_undo = _frame(live_server_url, project_id)["objects"]
+    assert sorted(repr(o["visible_mask_rle"]) for o in after_undo) == before
+    page.keyboard.press("Control+y")
+    expect(status).to_contain_text("Redid the merge", timeout=10_000)
+    expect(items).to_have_count(1)
+
+    # Two parts again with "Split into parts" -- and back with Undo.
+    page.click("#split-object-button")
+    expect(status).to_contain_text("Split into 2 objects", timeout=10_000)
+    expect(items).to_have_count(2)
+    page.click("#undo-button")
+    expect(status).to_contain_text("Undid the split", timeout=10_000)
+    expect(items).to_have_count(1)
+    assert len(_objects(live_server_url, project_id)) == 1
 
 
 def test_cut_line_splits_a_mask_into_two_objects(
@@ -111,24 +183,32 @@ def test_cut_line_splits_a_mask_into_two_objects(
     box = page.locator("#frame-canvas").bounding_box()
     assert box is not None
 
-    # A horizontal bar painted with the brush (nothing selected: new object).
-    page.keyboard.press("b")
+    # A horizontal bar painted with the brush, on a new object.
+    add_object(page)
+    page.keyboard.press("Digit3")
     page.mouse.move(box["x"] + 8, box["y"] + 30)
     page.mouse.down()
     page.mouse.move(box["x"] + 56, box["y"] + 30, steps=8)
     page.mouse.up()
     expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
     expect(page.locator("#object-list li")).to_have_count(1)
+    bar = _frame(live_server_url, project_id)["objects"][0]["visible_mask_rle"]
 
-    page.keyboard.press("x")
+    page.keyboard.press("Digit4")
     page.mouse.move(box["x"] + 32, box["y"] + 5)
     page.mouse.down()
     page.mouse.move(box["x"] + 32, box["y"] + 60, steps=6)
     page.mouse.up()
-    expect(page.locator("#status-line")).to_contain_text("Split into 2 objects", timeout=10_000)
+    expect(page.locator("#status-line")).to_contain_text("Cut into 2 objects", timeout=10_000)
     frame = _frame(live_server_url, project_id)
     assert len(frame["objects"]) == 2
     assert {o["source"] for o in frame["objects"]} == {"manual_split"}
+
+    # Undo puts the bar back whole, as one object.
+    page.keyboard.press("Control+z")
+    expect(page.locator("#status-line")).to_contain_text("Undid the cut", timeout=10_000)
+    expect(page.locator("#object-list li")).to_have_count(1)
+    assert [o["visible_mask_rle"] for o in _frame(live_server_url, project_id)["objects"]] == [bar]
 
 
 def test_propagate_backward_to_the_chosen_end_frame(
@@ -207,14 +287,13 @@ def test_right_click_on_a_mask_picks_its_class(
     open_workspace(page, live_server_url, project_id)
     add_class(page, "glove")
     add_class(page, "tube")
-    page.keyboard.press("Digit1")
-    mask_object(page, 20, 20)  # a glove, finished with Enter
+    mask_object(page, 20, 20, class_name="glove")  # finished with Enter
     canvas = page.locator("#frame-canvas")
 
     canvas.click(position={"x": 20, "y": 20}, button="right")
     menu = page.locator("#class-menu")
     expect(menu).to_be_visible()
-    expect(menu.locator("button")).to_have_count(2)
+    expect(menu.get_by_role("menuitemradio")).to_have_count(2)
     expect(menu.locator("button.current")).to_contain_text("glove")
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)
@@ -236,3 +315,56 @@ def test_right_click_on_a_mask_picks_its_class(
     # Right click off any mask opens nothing.
     canvas.click(position={"x": 60, "y": 60}, button="right")
     expect(menu).to_have_count(0)
+
+
+def test_object_menu_splits_one_object_and_merges_several(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """Split / Merge sit at the top of the right-click menu; with several
+    objects selected, picking a class moves all of them."""
+    project_id = create_project_via_requests(live_server_url, "object menu test")
+    open_workspace(page, live_server_url, project_id)
+    add_class(page, "glove")
+    add_class(page, "tube")
+    mask_object(page, 15, 15, class_name="glove")
+    mask_object(page, 45, 45, class_name="glove")
+    mask_object(page, 15, 45, class_name="tube")
+    canvas = page.locator("#frame-canvas")
+    menu = page.locator("#class-menu")
+    status = page.locator("#status-line")
+    items = page.locator("#object-list li")
+
+    # One glove: Split, but it is one piece -- the menu says to cut it.
+    page.keyboard.press("Digit1")
+    canvas.click(position={"x": 15, "y": 15}, button="right")
+    split = menu.get_by_role("menuitem", name="Split into parts")
+    expect(split).to_be_disabled()
+    expect(split).to_have_attribute("title", re.compile("cut it"))
+    page.keyboard.press("Escape")
+
+    # Both gloves: Merge, on top.
+    canvas.click(position={"x": 15, "y": 15})
+    canvas.click(position={"x": 45, "y": 45}, modifiers=["Shift"])
+    expect(page.locator("#object-list li.selected")).to_have_count(2)
+    canvas.click(position={"x": 45, "y": 45}, button="right")
+    expect(menu.locator("button").first).to_have_text("Merge 2 objects")
+    menu.get_by_role("menuitem", name="Merge 2 objects").click()
+    expect(status).to_contain_text("Merged 2 objects", timeout=10_000)
+    expect(items).to_have_count(2)
+
+    # The merged glove has two parts: Split is offered now.
+    canvas.click(position={"x": 15, "y": 15}, button="right")
+    menu.get_by_role("menuitem", name="Split into parts").click()
+    expect(status).to_contain_text("Split into 2 objects", timeout=10_000)
+    expect(items).to_have_count(3)
+
+    # A glove and the tube: no merge across classes, but one class for both.
+    canvas.click(position={"x": 15, "y": 15})
+    canvas.click(position={"x": 15, "y": 45}, modifiers=["Shift"])
+    canvas.click(position={"x": 15, "y": 45}, button="right")
+    expect(menu.get_by_role("menuitem", name="Merge 2 objects")).to_be_disabled()
+    menu.get_by_role("menuitemradio", name="tube").click()
+    expect(status).to_contain_text("2 objects are now tube", timeout=10_000)
+    assert sorted(o["label_name"] for o in _objects(live_server_url, project_id)) == [
+        "glove", "tube", "tube",
+    ]

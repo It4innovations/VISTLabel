@@ -536,31 +536,28 @@ arrow keys move the slider then.
 | `Space` | workspace | Play / pause the frames (also while the frame slider or number box has focus) |
 | `←` | workspace | Previous frame |
 | `→` | workspace | Next frame |
-| `Ctrl+Z` | workspace | Undo the last brush or eraser stroke, or bring back a deleted object or class |
+| `Ctrl+Z` | workspace | Undo the last brush stroke, merge, split or cut, or bring back a deleted object or class |
 | `Ctrl+Y` | workspace | Redo |
-| `S` | workspace | Segment tool: left click masks an object of the active class, right click removes an area; each click is saved at once |
-| `V` | workspace | Select tool: click a mask to select it |
-| `B` | workspace | Brush tool (with nothing selected, a stroke starts a new object of the active class) |
-| `E` | workspace | Eraser tool |
-| `A` | workspace | Axis hint tool |
-| `X` | workspace | Cut tool: drag a line across a mask to cut it into separate objects |
-| `1 – 9` | workspace | Make the 1st – 9th class active (new masks get it) |
-| `Enter` | workspace | Finish the object being clicked; the next click starts a new one |
-| `Esc` | workspace | Finish the object being clicked, else cancel a cut or axis hint, else clear the selection |
+| `1` | workspace | Select tool: click a mask to select it; right click a mask to split, merge or change the class |
+| `2` | workspace | Add / remove points (+/-): left click masks the selected object, right click removes an area; Confirm Mask (Enter) saves the mask |
+| `3` | workspace | Brush / eraser: left-drag paints the selected object, right-drag erases |
+| `4` | workspace | Cut tool: drag a line across a mask to cut it into separate objects |
+| `5` | workspace | Axis hint tool |
+| `Enter` | workspace | Confirm Mask: save the mask the clicks made; the object stays selected |
+| `Esc` | workspace | Refuse Mask: discard the mask the clicks made (not saved yet), else cancel a cut or axis hint, else clear the selection |
 | `J` | workspace | Merge the selected objects of one class into one, on every frame |
 | `Delete` | workspace | Delete the selected objects (Undo brings them back); a locked object only loses its mask on this frame |
-| `H` | workspace | Hide / show the selected object's mask on this frame (view only, still exported) |
 | `D` | workspace | Deactivate / activate the selected object on this frame (leaves it out of the export) |
 | `Shift+D` | workspace | Deactivate every object on this frame; when none is active, activate them all again |
 | `R` | workspace | Mark the current frame reviewed |
-| `Left click` | canvas | With the segment tool: positive point (this belongs to the object) |
-| `Right click` | canvas | With the segment tool, while clicking an object: negative point (this does not belong to the object) |
-| `Right click on a mask` | canvas | Choose the object's class from the project's classes (with the select or cut tool, or the segment tool when no object is being clicked) |
+| `Left click` | canvas | With the +/- tool: positive point on the selected object (this belongs to it) |
+| `Right click` | canvas | With the +/- tool, while clicking an object: negative point (this does not belong to it) |
+| `Right click on a mask` | canvas | Object menu: Split into parts (one object) or Merge (several of one class), then the classes -- picking one moves every selected object to it (with the select or cut tool, or the +/- tool when no object is being clicked) |
 | `Shift+Click` | canvas | With the select tool or in the object list: add an object to the selection |
-| `Right-drag` | canvas | With the brush: erase instead of paint |
+| `Right-drag` | canvas | With the brush / eraser: erase instead of paint |
 | `Ctrl+Wheel` | canvas | Zoom around the pointer |
 | `Shift+Wheel` | canvas | Change the brush / eraser radius |
 | `Enter` | text field | In the new class box: add the class. In a class name box: rename the class. In the description box: find in this frame |
-| `Esc` | text field | Cancel a class rename, class change or merge |
+| `Esc` | text field | Cancel a class rename or merge |
 | `Esc` | dialogs | Close the open dialog |
 <!-- shortcuts:end -->

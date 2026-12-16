@@ -14,7 +14,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, Response, expect
 
-from tests.browser.workspace_helpers import add_class, mask_object
+from tests.browser.workspace_helpers import add_class, add_object, mask_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -37,6 +37,26 @@ def test_backend_selector_disables_unavailable_backends_with_a_reason(
     assert fake_option.get_attribute("disabled") is None
     assert sam21_option.get_attribute("disabled") is not None
     assert sam21_option.get_attribute("title")  # exact reason, not just "disabled"
+
+
+def test_header_buttons_run_from_add_data_to_the_theme(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    project_id = create_project_via_requests(live_server_url, "header order test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    ids = page.locator("header.lv-job-header > .lv-icon-button").evaluate_all(
+        "elements => elements.map((element) => element.id)"
+    )
+    assert ids == [
+        "open-add-media-button",
+        "open-export-button",
+        "open-tracking-runs-button",
+        "open-auto-preannotate-button",
+        "open-help-link",
+        "logout-button",
+        "theme-toggle",
+    ]
 
 
 def test_point_tools_enabled_for_sam3_tracker(
@@ -67,11 +87,26 @@ def test_click_masks_at_once_and_persists_across_reload(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
 
-    # No class yet: the first click makes one ("object") and masks with it.
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    # Nothing selected: a click makes nothing, it says how to.
+    canvas = page.locator("#frame-canvas")
+    canvas.click(position={"x": 20, "y": 20})
+    expect(page.locator("#status-line")).to_contain_text("press Add next to a class")
+    expect(page.locator("#object-list li")).to_have_count(0)
+
+    # Add next to a class: a new object, selected; the click masks it, and
+    # Confirm Mask (Enter) saves that mask -- not before.
+    add_class(page, "pipette")
+    add_object(page, "pipette")
+    expect(page.locator("#object-list li.selected")).to_have_count(1)
+    canvas.click(position={"x": 20, "y": 20})
+    expect(page.locator("#status-line")).to_contain_text("not saved yet", timeout=10_000)
+    frame_url = f"{live_server_url}/api/v1/projects/{project_id}/frames/0/annotations"
+    assert httpx.get(frame_url).json()["objects"] == []
+    page.click("#confirm-mask-button")
+    expect(page.locator("#status-line")).to_contain_text("Saved pipette", timeout=10_000)
+    expect(page.locator("#object-list li.selected")).to_contain_text("pipette")
+    assert len(httpx.get(frame_url).json()["objects"]) == 1
     expect(page.locator("#object-list li")).to_have_count(1)
-    expect(page.locator("#class-list li")).to_have_count(1)
 
     # Reload the whole page -- the previously saved mask must redraw
     # from the server (reopening a project restores its current masks), not
@@ -90,8 +125,10 @@ def test_brush_edit_autosaves_and_undo_reverts(
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     add_class(page, "pipette")
 
-    # Nothing selected: the stroke starts a new object of the active class.
+    # Add keeps the brush when it is the tool: the stroke paints the new object.
     page.click('[data-tool="brush"]')
+    add_object(page)
+    expect(page.locator(".tool-button.active")).to_have_attribute("data-tool", "brush")
     canvas = page.locator("#frame-canvas")
     box = canvas.bounding_box()
     assert box is not None
@@ -120,6 +157,7 @@ def test_right_drag_with_the_brush_erases(
     add_class(page, "pipette")
 
     page.click('[data-tool="brush"]')
+    add_object(page)
     box = page.locator("#frame-canvas").bounding_box()
     assert box is not None
     x, y = box["x"] + 15, box["y"] + 15
@@ -238,33 +276,24 @@ def test_ctrl_wheel_zooms_around_the_pointer_and_every_edge_stays_reachable(
     assert after == pytest.approx(before, abs=0.01)
 
 
-def test_letter_keys_pick_tools_and_number_keys_pick_the_class(
+def test_number_keys_pick_the_tools(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
     project_id = create_project_via_requests(live_server_url, "browser tool keys test")
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    expect(page.locator(".tool-button")).to_have_count(5)
     active = page.locator(".tool-button.active")
     expect(active).to_have_attribute("data-tool", "segment")
+    # Physical keys, so they work on a Czech layout too (+ ě š č ř).
     for key, tool in (
-        ("v", "select"), ("b", "brush"), ("e", "eraser"), ("x", "cut"),
-        ("a", "axis_hint"), ("s", "segment"),
+        ("Digit1", "select"), ("Digit3", "brush"), ("Digit4", "cut"),
+        ("Digit5", "axis_hint"), ("Digit2", "segment"),
     ):
         page.keyboard.press(key)
         expect(active).to_have_attribute("data-tool", tool)
-
-    add_class(page, "pipette")
-    add_class(page, "tube")
-    rows = page.locator("#class-list li")
-    expect(rows.nth(1)).to_have_class("active")
-    # Physical key 1 (on a Czech layout it types "+"): the first class.
-    page.keyboard.press("Digit1")
-    expect(rows.nth(0)).to_have_class("active")
-    expect(page.locator("#status-line")).to_contain_text("Active class: pipette")
-    # Clicking a row makes it active too.
-    rows.nth(1).locator(".class-number").click()
-    expect(rows.nth(1)).to_have_class("active")
+        expect(active.locator(".tool-key")).to_have_text(key[-1])
 
 
 def test_brush_cursor_is_a_ring_of_the_brush_radius(
@@ -283,7 +312,7 @@ def test_brush_cursor_is_a_ring_of_the_brush_radius(
     page.mouse.move(centre_x, centre_y)
     expect(ring).to_be_hidden()  # segment tool: the crosshair stays
 
-    page.keyboard.press("b")
+    page.keyboard.press("Digit3")
     page.mouse.move(centre_x + 1, centre_y)
     expect(ring).to_be_visible()
     expect(canvas).to_have_css("cursor", "none")
@@ -305,8 +334,6 @@ def test_brush_cursor_is_a_ring_of_the_brush_radius(
     page.mouse.move(box["x"] + 100, box["y"] + 100)
     assert ring_box()["width"] == pytest.approx(120, abs=1.5)
 
-    page.keyboard.press("e")
-    expect(ring).to_have_class("eraser")
     page.mouse.move(box["x"] - 50, box["y"] - 50)
     expect(ring).to_be_hidden()
 
@@ -319,10 +346,11 @@ def test_click_points_stay_the_same_size_on_screen_when_zooming(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     add_class(page, "pipette")
+    add_object(page)
     canvas = page.locator("#frame-canvas")
     # Left click: positive point; right click: negative point.
     canvas.click(position={"x": 20, "y": 20})
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    expect(page.locator("#status-line")).to_contain_text("not saved yet", timeout=10_000)
     canvas.click(position={"x": 40, "y": 40}, button="right")
     points = page.locator("#point-layer .prompt-point")
     expect(points).to_have_count(2)
@@ -362,6 +390,8 @@ def test_object_list_shows_only_objects_on_the_current_frame(
 
     toggle = page.locator("#toggle-offframe-objects")
     expect(toggle).to_be_hidden()
+    items.locator("span", has_text="glove").click()
+    expect(page.locator("#object-list li.selected")).to_contain_text("glove")
 
     # Frame 1 has no masks: only the selected object (glove) is listed, so a
     # mask for it can still be drawn here.
@@ -546,18 +576,23 @@ def test_class_button_changes_the_object_class_on_every_frame(
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     add_class(page, "Tube 15ml")
     mask_object(page)
+    add_class(page, "Tube 50ml")
     expect(page.locator("#object-list li")).to_have_count(1)
 
+    # "Class" lists the project's classes; Escape leaves it as it was.
     item = page.locator("#object-list li")
-    # Escape leaves the class as it was.
+    menu = page.locator("#class-menu")
     item.locator(".object-class").click()
-    page.locator(".object-class-input").fill("nope")
-    page.locator(".object-class-input").press("Escape")
+    expect(menu.get_by_role("menuitemradio")).to_have_count(2)
+    expect(menu.get_by_role("menuitemradio", name="Tube 15ml")).to_have_attribute(
+        "aria-checked", "true"
+    )
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
     expect(item).to_contain_text("Tube 15ml")
 
     item.locator(".object-class").click()
-    page.locator(".object-class-input").fill("Tube 50ml")
-    page.locator(".object-class-input").press("Enter")
+    menu.get_by_role("menuitemradio", name="Tube 50ml").click()
     expect(page.locator("#status-line")).to_contain_text("is now Tube 50ml", timeout=10_000)
     expect(item).to_contain_text("Tube 50ml")
 
@@ -568,6 +603,35 @@ def test_class_button_changes_the_object_class_on_every_frame(
         f"{live_server_url}/api/v1/projects/{project_id}/frames/0/annotations", timeout=10
     ).json()
     assert [o["label_id"] for o in frame["objects"]] == [labels["labels"][1]["label_id"]]
+
+
+def test_class_menu_opens_under_the_class_button_it_came_from(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """Clicking "Class" selects that object, which redraws the list; the
+    menu must still open at that object's button, not in a corner."""
+    project_id = create_project_via_requests(live_server_url, "class menu place test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    add_class(page, "pipette")
+    mask_object(page, 15, 15)
+    mask_object(page, 45, 45)
+    items = page.locator("#object-list li")
+    expect(items).to_have_count(2)
+    menu = page.locator("#class-menu")
+
+    # The first selected, then "Class" of the second; then of the first again.
+    items.nth(0).locator("span:not(.object-swatch)").first.click()
+    for index in (1, 1, 0):
+        items.nth(index).locator(".object-class").click()
+        expect(menu).to_be_visible()
+        button = items.nth(index).locator(".object-class").bounding_box()
+        placed = menu.bounding_box()
+        assert button is not None and placed is not None
+        assert placed["y"] == pytest.approx(button["y"] + button["height"] + 2, abs=3)
+        assert placed["x"] == pytest.approx(button["x"], abs=3)
+        page.keyboard.press("Escape")
+        expect(menu).to_have_count(0)
 
 
 def test_class_order_arrows_renumber_the_export_classes(
@@ -582,9 +646,10 @@ def test_class_order_arrows_renumber_the_export_classes(
     for name in ("QR code on white sticker", "hand"):
         add_class(page, name)
 
-    rows = page.locator("#class-list li")
     _expect_classes(page, "QR code on white sticker", "hand")
-    expect(rows.nth(0).get_by_role("button").first).to_be_disabled()
+    expect(
+        page.get_by_role("button", name="Move up (lower class number): QR code on white sticker")
+    ).to_be_disabled()
 
     page.get_by_role("button", name="Move up (lower class number): hand").click()
     _expect_classes(page, "hand", "QR code on white sticker")
