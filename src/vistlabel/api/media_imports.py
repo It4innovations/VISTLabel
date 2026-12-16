@@ -63,7 +63,7 @@ from vistlabel.video.validation import VideoValidationError
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
-#: The palette a class gets when the operator picks no color (as in Segmenta).
+#: The palette a class gets when the operator picks no color.
 DEFAULT_CLASS_COLORS = (
     "#ef4444", "#3b82f6", "#22c55e", "#f59e0b", "#a855f7",
     "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#14b8a6",

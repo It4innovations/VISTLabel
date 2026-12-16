@@ -384,7 +384,7 @@ if (resolutionSelect) {
 // --------------------------------------------------------------- classes
 
 // How many classes, their names and colors -- set when the project is
-// created, like in Segmenta. Sent as JSON in the "classes" field.
+// created. Sent as JSON in the "classes" field.
 const classEditor = document.getElementById("class-count")
   ? setUpClassEditor({
     countInput: document.getElementById("class-count"),
