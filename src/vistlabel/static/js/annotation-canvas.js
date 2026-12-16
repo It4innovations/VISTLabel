@@ -2692,7 +2692,9 @@ els.showBoxes.addEventListener("change", () => {
 els.zoomSlider.addEventListener("input", () => {
   state.zoom = parseInt(els.zoomSlider.value, 10) / 100;
   applyZoom();
-  if (state.showBoxes) renderObjectBoxes(); // tag placement depends on zoom
+  // The selection outline, cut line and axis hints are drawn in frame
+  // pixels sized for the zoom (and the box tags placed for it), so redraw.
+  render();
 });
 
 // Goes through the slider so both wheel actions share its limits and its

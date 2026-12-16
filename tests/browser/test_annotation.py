@@ -375,6 +375,32 @@ def test_click_points_stay_the_same_size_on_screen_when_zooming(
     assert first_y - canvas_box["y"] == pytest.approx(60, abs=1.5)
 
 
+def test_selection_outline_is_redrawn_for_the_new_zoom(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """The dashed outline is drawn in frame pixels sized for the zoom; after
+    zooming it must look as if it had been drawn at the new zoom."""
+    project_id = create_project_via_requests(live_server_url, "outline zoom test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    add_class(page, "pipette")
+    zoom = page.locator("#zoom-slider")
+    zoom.fill("50")
+    mask_object(page)  # stays selected: outlined at 50 %
+    pixels = (
+        "() => Array.from(document.getElementById('frame-canvas').getContext('2d')"
+        ".getImageData(0, 0, 64, 64).data)"
+    )
+    at_50 = page.evaluate(pixels)
+
+    zoom.fill("300")
+    zoomed = page.evaluate(pixels)
+    assert zoomed != at_50
+    # Selecting it again draws everything afresh at 300 %: the same picture.
+    page.locator("#object-list li span:not(.object-swatch)").first.click()
+    assert page.evaluate(pixels) == zoomed
+
+
 def test_object_list_shows_only_objects_on_the_current_frame(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
