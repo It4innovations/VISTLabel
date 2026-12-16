@@ -106,13 +106,13 @@ All persistent documents are Pydantic models serialised as JSON (`model_dump_jso
 
 - `labels.json` (`LabelsFile`): ordered list of `LabelDefinition(label_id, name, color)`; ids and names unique. `label_id` is allocated on first use and is the stable reference stored in objects and frames; the list **order** defines the exported class number.
 - `annotations/objects.json` (`ObjectsFile`, with `revision`): `ObjectRecord(object_id, label_id, label_name, annotation_mode="modal_visible", supports_multiple_components, occlusion_state, component_tracklets, geometry_hint, active, locked)`.
-- `annotations/deleted_objects/<object_id>.json` (`DeletedObject`): snapshot for undo of a delete – the record, its class and class position, and per frame the removed masks, inactive masks and occlusion edges. Files older than 7 days are pruned on the next delete.
+- `annotations/deleted_objects/<object_id>.json` (`DeletedObject`): snapshot for undo of a delete – the record, its class and class position, and per frame the removed masks and inactive masks. Files older than 7 days are pruned on the next delete.
 
 ### 4.4 Frame annotations and masks
 
 One file per frame that has ever been touched: `annotations/frames/<shard>/<frame:06d>.json` with `shard = frame_index // 1000` (formatted `000`, `001`, …), so a directory never holds more than 1 000 files.
 
-`FrameAnnotation` fields: `frame_index`, `timestamp_seconds`, `revision`, `review_status` (`unreviewed` / `needs_review` / `reviewed`), `review_comment`, `objects` (list of `FrameObjectAnnotation`), `inactive_objects` (deactivated objects with their masks), `occlusion_edges` (`occluder_object_id`, `occluded_object_id`, `relation="in_front_of"`), `excluded` ("Delete frame").
+`FrameAnnotation` fields: `frame_index`, `timestamp_seconds`, `revision`, `review_status` (`unreviewed` / `needs_review` / `reviewed`), `review_comment`, `objects` (list of `FrameObjectAnnotation`), `inactive_objects` (deactivated objects with their masks), `excluded` ("Delete frame"). Files from before the Occluder control was removed may still hold `occlusion_edges`; it is ignored on load and dropped by the next save.
 
 `FrameObjectAnnotation` fields: `object_id`, `label_id`, `visible_mask_rle`, `connected_component_count`, `occlusion_state`, `source` (e.g. `fake_interactive`, `manual_brush`, `manual_eraser`, `sam21_propagation`, `import_bbox`), `confidence`, `manually_modified`, `component_tracklet_ids`, `backend_provenance` (`backend_id`, `model_name`, `checkpoint_sha256`, `code_revision`, `operation_id`), `review_reasons`.
 
@@ -221,7 +221,7 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/projects/{p}/frames/{i}/annotations` | `FrameAnnotation` (empty default if never touched) |
-| PATCH | `/api/v1/projects/{p}/frames/{i}/annotations` | One revision-checked change set: `review_status`, `review_comment`, `upsert_object` (PNG mask + source, confidence, `manually_modified`, provenance), `remove_object_id`, `deactivate_object_id`, `activate_object_id`, `all_objects_active` (`false` deactivates every object on the frame, `true` activates every inactive one), `excluded`, `occlusion_edges` |
+| PATCH | `/api/v1/projects/{p}/frames/{i}/annotations` | One revision-checked change set: `review_status`, `review_comment`, `upsert_object` (PNG mask + source, confidence, `manually_modified`, provenance), `remove_object_id`, `deactivate_object_id`, `activate_object_id`, `all_objects_active` (`false` deactivates every object on the frame, `true` activates every inactive one), `excluded` |
 | GET | `/api/v1/projects/{p}/frames/{i}/objects/{o}/mask.png` | Saved mask of one object as PNG |
 | POST | `/api/v1/projects/{p}/frames/mark-annotated-reviewed` | Mark annotated frames reviewed (`dry_run` returns the counts only) |
 | GET | `/api/v1/projects/{p}/review-queue` | Flagged frames with object, reasons, comment |

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
 # SPDX-License-Identifier: MIT
 
-"""Multipart and occlusion UI: axis-hint tool and "Mark Occluder" through a real page."""
+"""Multipart UI: the axis-hint tool through a real page."""
 
 from __future__ import annotations
 
@@ -75,31 +75,3 @@ def test_axis_hint_can_be_deleted(
     page.reload()
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     expect(delete_button).to_be_disabled()
-
-
-def test_mark_occluder_records_an_occlusion_edge(
-    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
-) -> None:
-    project_id = create_project_via_requests(live_server_url, "mark occluder ui test")
-
-    page.goto(f"{live_server_url}/projects/{project_id}")
-    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-
-    # Object names are free text (the ontology grows on first use), so type
-    # them rather than picking from a fixed list. First object (pipette) ends
-    # up selected; create a second (glove) to act as the occluder.
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
-    page.fill("#new-object-label", "glove")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(2)
-
-    # Re-select the first (pipette) object as the occluded one.
-    page.locator("#object-list li").first.click()
-
-    expect(page.locator("#occluder-select option")).to_have_count(1)
-    page.click("#mark-occluder-button")
-
-    expect(page.locator("#status-line")).to_contain_text("Marked occluder", timeout=10_000)
-    expect(page.locator("#occlusion-edges-summary")).to_contain_text("in front of")

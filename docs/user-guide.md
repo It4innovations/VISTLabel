@@ -291,10 +291,10 @@ of a new mask replacing it. Accept it, and repeat for each further part.
 The parts stay one object, and the area between them stays unlabelled.
 
 Put a positive point on **every** visible part before you propagate. A
-single point that ends up under the occluder is often lost for the rest of
+single point that ends up under whatever covers the object is often lost for the rest of
 the video, while one point per part tracks through the occlusion.
 
-![An object with two visible parts (partially_occluded) and its occluder](images/09-occlusion-multipart.png)
+![An object with two visible parts (partially_occluded) and the finger covering it](images/09-occlusion-multipart.png)
 
 ### Find objects by description
 
@@ -387,15 +387,9 @@ from its last saved frame only when you resume it.
 
 ![Propagation runs dialog](images/10-tracking-runs.png)
 
-## Occlusion and axis hints
+## Axis hints
 
-**Occluder.** When one object covers another (a hand over a pipette),
-select the covered object, pick the covering one in the **Occluder** list
-and click **Mark**. This records which object occludes which on this
-frame. It's extra information for analysis and doesn't change any mask or
-export.
-
-**Axis hint.** For a long, thin object, pick **Axis hint**
+For a long, thin object, pick **Axis hint**
 (<kbd>A</kbd> or <kbd>5</kbd>) and click two or more points along the
 object's main axis, then **Save axis hint**. The hint belongs to the
 selected object. **Delete axis hint** removes it.

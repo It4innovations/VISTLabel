@@ -131,9 +131,6 @@ const els = {
   saveReviewButton: document.getElementById("save-review-button"),
   saveAxisHintButton: document.getElementById("save-axis-hint-button"),
   deleteAxisHintButton: document.getElementById("delete-axis-hint-button"),
-  occluderSelect: document.getElementById("occluder-select"),
-  markOccluderButton: document.getElementById("mark-occluder-button"),
-  occlusionEdgesSummary: document.getElementById("occlusion-edges-summary"),
   propagationEndFrame: document.getElementById("propagation-end-frame"),
   propagationFirstFrameButton: document.getElementById("propagation-first-frame-button"),
   propagationLastFrameButton: document.getElementById("propagation-last-frame-button"),
@@ -646,7 +643,6 @@ async function loadFrame(frameIndex, prefetched = null) {
   await rebuildEditMaskForSelectedObject();
   applyZoom();
   renderObjectList();
-  renderOcclusionEdgesSummary();
   renderFrameExcluded();
   render();
   persistUiState({ last_opened_frame: frameIndex });
@@ -874,7 +870,6 @@ function renderObjectList() {
   els.toggleOffFrameObjects.textContent = state.showOffFrameObjects
     ? `Hide ${offFrameCount} not on this frame`
     : `Show ${offFrameCount} not on this frame`;
-  populateOccluderSelect();
 }
 
 // "Class": swap the object's name for a text box (with the project's classes
@@ -2132,7 +2127,7 @@ async function markFrameReviewed(frameIndex) {
   setStatus(`Frame ${frameIndex} marked reviewed`);
 }
 
-// ---------------------------------------------- axis hint / occluder ----
+// --------------------------------------------------------- axis hint ----
 
 els.saveAxisHintButton.addEventListener("click", async () => {
   if (!state.selectedObjectId || state.pendingAxisPoints.length < 2) return;
@@ -2168,56 +2163,6 @@ els.deleteAxisHintButton.addEventListener("click", async () => {
   if (index >= 0) state.objects[index] = updated;
   render();
   setStatus(`Deleted axis hint for ${object ? object.label_name : updated.object_id}`);
-});
-
-function populateOccluderSelect() {
-  els.occluderSelect.innerHTML = "";
-  for (const object of state.objects) {
-    if (object.object_id === state.selectedObjectId) continue;
-    const option = document.createElement("option");
-    option.value = object.object_id;
-    option.textContent = object.label_name;
-    els.occluderSelect.appendChild(option);
-  }
-}
-
-function renderOcclusionEdgesSummary() {
-  const edges = (state.frameAnnotation && state.frameAnnotation.occlusion_edges) || [];
-  if (edges.length === 0) {
-    els.occlusionEdgesSummary.textContent = "";
-    return;
-  }
-  const labelFor = (objectId) =>
-    (state.objects.find((o) => o.object_id === objectId) || {}).label_name || objectId;
-  els.occlusionEdgesSummary.textContent = edges
-    .map((edge) => `${labelFor(edge.occluder_object_id)} in front of ${labelFor(edge.occluded_object_id)}`)
-    .join("; ");
-}
-
-els.markOccluderButton.addEventListener("click", async () => {
-  const occluderId = els.occluderSelect.value;
-  if (!state.selectedObjectId || !occluderId) {
-    setStatus("Select an object and an occluder first");
-    return;
-  }
-  const existingEdges = (state.frameAnnotation.occlusion_edges || []).filter(
-    (edge) => edge.occluded_object_id !== state.selectedObjectId
-  );
-  const newEdges = [
-    ...existingEdges,
-    {
-      occluder_object_id: occluderId,
-      occluded_object_id: state.selectedObjectId,
-      relation: "in_front_of",
-    },
-  ];
-  const updated = await apiJson(
-    "PATCH", `/api/v1/projects/${projectId}/frames/${state.currentFrame}/annotations`,
-    { expected_revision: state.frameAnnotation.revision, occlusion_edges: newEdges }
-  );
-  state.frameAnnotation = updated;
-  renderOcclusionEdgesSummary();
-  setStatus(`Marked occluder (revision ${updated.revision})`);
 });
 
 // -------------------------------------------------------- propagation ----

@@ -388,7 +388,7 @@ body#annotation-body {
   border-style: dashed;
 }
 
-/* contextual action strip under the canvas: candidate + occluder + propagate */
+/* contextual action strip under the canvas: candidate + frame + propagate */
 .lv-action-bar {
   display: flex;
   flex-wrap: wrap;
@@ -494,8 +494,7 @@ body#annotation-body {
   line-height: 1;
 }
 
-#propagation-status,
-#occlusion-edges-summary {
+#propagation-status {
   font-size: 12px;
   color: var(--lv-text-secondary);
 }

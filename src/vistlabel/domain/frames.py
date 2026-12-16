@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, Field
 
@@ -83,13 +82,11 @@ class FrameObjectAnnotation(BaseModel):
     review_reasons: list[ReviewReason] = Field(default_factory=list)
 
 
-class OcclusionEdge(BaseModel):
-    occluder_object_id: str
-    occluded_object_id: str
-    relation: Literal["in_front_of"] = "in_front_of"
-
-
 class FrameAnnotation(BaseModel):
+    """One frame's annotations. Files written while the editor had an
+    "Occluder" control may still hold ``occlusion_edges``; like any unknown
+    key it is ignored on load and dropped by the next save."""
+
     schema_version: int = 1
     frame_index: int
     timestamp_seconds: float
@@ -100,7 +97,6 @@ class FrameAnnotation(BaseModel):
     #: migration.
     review_comment: str | None = None
     objects: list[FrameObjectAnnotation] = Field(default_factory=list)
-    occlusion_edges: list[OcclusionEdge] = Field(default_factory=list)
     #: Objects deactivated on this frame ("Deactivate/Activate" in the
     #: sidebar), with the mask they had, so Activate can restore it. Not
     #: part of ``objects``, so nothing exports, renders or queues them;

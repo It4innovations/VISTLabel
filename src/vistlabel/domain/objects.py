@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from vistlabel.domain.frames import FrameObjectAnnotation, OcclusionEdge, OcclusionState
+from vistlabel.domain.frames import FrameObjectAnnotation, OcclusionState
 from vistlabel.domain.labels import LabelDefinition
 
 
@@ -61,12 +61,11 @@ class DeletedObjectFrame(BaseModel):
     timestamp_seconds: float
     objects: list[FrameObjectAnnotation] = Field(default_factory=list)
     inactive_objects: list[FrameObjectAnnotation] = Field(default_factory=list)
-    occlusion_edges: list[OcclusionEdge] = Field(default_factory=list)
 
 
 class DeletedObject(BaseModel):
     """A deleted object, kept so Undo can restore it as it was: the record,
-    its masks and occlusion edges on every frame, and its class with its
+    its masks on every frame, and its class with its
     place in the class order (the class leaves labels.json with its last
     object). ``annotations/deleted_objects/<object_id>.json``."""
 

@@ -34,7 +34,6 @@ from vistlabel.domain.frames import (
     BackendProvenance,
     FrameAnnotation,
     FrameObjectAnnotation,
-    OcclusionEdge,
     ReviewStatus,
 )
 from vistlabel.persistence.atomic import load_model_migrated
@@ -74,9 +73,6 @@ class FrameAnnotationPatchRequest(BaseModel):
     all_objects_active: bool | None = None
     #: "Delete frame" (True) / restore it (False); see FrameAnnotation.excluded.
     excluded: bool | None = None
-    #: Full replace, not a diff -- "Mark Occluder" sends the complete list
-    #: for the frame.
-    occlusion_edges: list[OcclusionEdge] | None = None
 
 
 class MarkAnnotatedReviewedRequest(BaseModel):
@@ -172,8 +168,6 @@ def patch_frame_annotations(
             changes["review_status"] = payload.review_status
         if payload.review_comment is not None:
             changes["review_comment"] = payload.review_comment
-        if payload.occlusion_edges is not None:
-            changes["occlusion_edges"] = payload.occlusion_edges
         if payload.excluded is not None:
             changes["excluded"] = payload.excluded
 

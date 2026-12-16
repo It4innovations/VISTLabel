@@ -169,10 +169,6 @@ def _references(frame: FrameAnnotation, object_ids: set[str]) -> bool:
     return (
         any(o.object_id in object_ids for o in frame.objects)
         or any(o.object_id in object_ids for o in frame.inactive_objects)
-        or any(
-            e.occluder_object_id in object_ids or e.occluded_object_id in object_ids
-            for e in frame.occlusion_edges
-        )
     )
 
 
@@ -183,19 +179,14 @@ def _strip_objects(frame: FrameAnnotation, object_ids: set[str]) -> FrameAnnotat
             "inactive_objects": [
                 o for o in frame.inactive_objects if o.object_id not in object_ids
             ],
-            "occlusion_edges": [
-                e
-                for e in frame.occlusion_edges
-                if e.occluder_object_id not in object_ids and e.occluded_object_id not in object_ids
-            ],
         }
     )
 
 
 def _strip_frames(project_dir: Path, object_ids: set[str], frames: dict[int, float]) -> int:
-    """Remove these objects' masks, inactive masks and occlusion edges from
-    these frames (``frame_index -> timestamp``, as :func:`_keep_deleted`
-    found them). Returns how many frames changed."""
+    """Remove these objects' masks and inactive masks from these frames
+    (``frame_index -> timestamp``, as :func:`_keep_deleted` found them).
+    Returns how many frames changed."""
     for frame_index, timestamp_seconds in sorted(frames.items()):
         apply_frame_annotation(
             project_dir,
@@ -209,19 +200,13 @@ def _strip_frames(project_dir: Path, object_ids: set[str], frames: dict[int, flo
 def _part_of(frame: FrameAnnotation, object_id: str) -> DeletedObjectFrame | None:
     objects = [o for o in frame.objects if o.object_id == object_id]
     inactive = [o for o in frame.inactive_objects if o.object_id == object_id]
-    edges = [
-        e
-        for e in frame.occlusion_edges
-        if object_id in (e.occluder_object_id, e.occluded_object_id)
-    ]
-    if not (objects or inactive or edges):
+    if not (objects or inactive):
         return None
     return DeletedObjectFrame(
         frame_index=frame.frame_index,
         timestamp_seconds=frame.timestamp_seconds,
         objects=objects,
         inactive_objects=inactive,
-        occlusion_edges=edges,
     )
 
 
@@ -289,8 +274,8 @@ def delete_object(
     *,
     labels: Sequence[LabelDefinition] = (),
 ) -> int:
-    """Delete the object from the project *and* from every frame (its masks,
-    inactive masks and occlusion edges) -- otherwise its masks stay in the
+    """Delete the object from the project *and* from every frame (its masks
+    and inactive masks) -- otherwise its masks stay in the
     frame files and keep being exported. All of that is kept first, with
     its class from ``labels``, so Undo can restore it. Frames go next: if
     this stops partway, the object still exists and deleting it again
@@ -382,9 +367,8 @@ def read_deleted_objects(project_dir: Path, object_ids: Sequence[str]) -> list[D
 def restore_objects(
     project_dir: Path, deleted: list[DeletedObject], labels: dict[str, LabelDefinition]
 ) -> tuple[list[ObjectRecord], int]:
-    """Put deleted objects back as they were: their masks, inactive masks
-    and occlusion edges on every frame (an edge only if the object at its
-    other end exists), then the objects themselves, under the class
+    """Put deleted objects back as they were: their masks and inactive
+    masks on every frame, then the objects themselves, under the class
     ``labels`` gives each (the API picks it -- the class may be gone or
     renumbered by now). Frames go first, as in :func:`delete_object`: if
     this stops partway, restoring again finishes the job. Returns
@@ -394,7 +378,6 @@ def restore_objects(
     for item in deleted:
         if item.record.object_id in existing:
             raise ObjectExistsError(item.record.object_id)
-    known = existing | {item.record.object_id for item in deleted}
     label_ids = {object_id: label.label_id for object_id, label in labels.items()}
 
     def relabeled(entries: list[FrameObjectAnnotation]) -> list[FrameObjectAnnotation]:
@@ -412,17 +395,10 @@ def restore_objects(
         # Already there: put back by an earlier restore that stopped partway.
         present = {o.object_id for o in (*current.objects, *current.inactive_objects)}
         objects, inactive = list(current.objects), list(current.inactive_objects)
-        edges = list(current.occlusion_edges)
         for part in parts:
             objects += [o for o in relabeled(part.objects) if o.object_id not in present]
             inactive += [o for o in relabeled(part.inactive_objects) if o.object_id not in present]
-            for edge in part.occlusion_edges:
-                ends = {edge.occluder_object_id, edge.occluded_object_id}
-                if ends <= known and edge not in edges:
-                    edges.append(edge)
-        return current.model_copy(
-            update={"objects": objects, "inactive_objects": inactive, "occlusion_edges": edges}
-        )
+        return current.model_copy(update={"objects": objects, "inactive_objects": inactive})
 
     for frame_index, parts in sorted(by_frame.items()):
         apply_frame_annotation(
