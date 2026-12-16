@@ -236,3 +236,34 @@ def test_finished_propagation_chimes_and_notifies_when_the_tab_is_unfocused(
     expect(page.locator("#propagate-button")).to_be_enabled(timeout=20_000)
     assert len(page.evaluate("window.__notices")) == 1
     assert page.evaluate("window.__chimeNotes") == 3
+
+
+def test_propagate_refuses_an_end_frame_against_the_direction(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """Forward from frame 5 to frame 2 covers no frames; the page says so
+    instead of starting a run that "completes" having changed nothing."""
+    project_id = create_project_via_requests(live_server_url, "propagate wrong side ui")
+
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+
+    page.fill("#new-object-label", "pipette")
+    page.click("#add-object-button")
+    expect(page.locator("#object-list li")).to_have_count(1)
+    page.fill("#frame-number-input", "5")
+    page.press("#frame-number-input", "Enter")
+    expect(page.locator("#frame-slider")).to_have_value("5")
+    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
+    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
+    page.click("#accept-candidate-button")
+    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+
+    page.fill("#propagation-end-frame", "2")
+    page.click("#propagate-button")
+
+    expect(page.locator("#status-line")).to_contain_text(
+        "End frame 2 is before the current frame 5 -- change the direction or the end frame"
+    )
+    runs = httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/tracking-runs").json()
+    assert runs == []

@@ -2369,6 +2369,18 @@ async function startPropagation() {
   }
   const endFrame = clampFrame(parseInt(els.propagationEndFrame.value, 10));
   const direction = els.propagationDirection.value;
+  // The server rejects this too; catching it here keeps the run from
+  // starting at all and says what to change.
+  const wrongSide = direction === "forward"
+    ? endFrame < state.currentFrame && "before"
+    : endFrame > state.currentFrame && "after";
+  if (wrongSide) {
+    setStatus(
+      `End frame ${endFrame} is ${wrongSide} the current frame ${state.currentFrame} ` +
+      "-- change the direction or the end frame"
+    );
+    return;
+  }
 
   if (els.propagationNotify.checked) prepareCompletionNotice();
   setPropagationRunning(true);

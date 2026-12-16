@@ -268,6 +268,20 @@ def _resolve_backend_and_session(
     _project, pdir, timestamps = require_project_with_video(request, project_id)
     require_frame_index(payload.start_frame, timestamps)
     require_frame_index(payload.end_frame, timestamps)
+    # Otherwise the run has no frames to cover and "succeeds" having
+    # written nothing, which reads as propagation leaving masks untouched.
+    if (payload.direction == "forward" and payload.end_frame < payload.start_frame) or (
+        payload.direction == "backward" and payload.end_frame > payload.start_frame
+    ):
+        side = "before" if payload.direction == "forward" else "after"
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"end_frame {payload.end_frame} is {side} start_frame {payload.start_frame}; "
+                f"a {payload.direction} run cannot reach it -- change the direction or "
+                "the end frame"
+            ),
+        )
 
     try:
         backend = request.app.state.registry.get(payload.backend_id)

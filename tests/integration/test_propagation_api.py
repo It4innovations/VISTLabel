@@ -303,6 +303,38 @@ def test_propagate_with_unavailable_backend_returns_409(
     assert response.status_code == 409
 
 
+@pytest.mark.parametrize(
+    ("direction", "start_frame", "end_frame"),
+    [("forward", 2, 0), ("backward", 0, 2)],
+)
+def test_propagate_with_end_frame_against_the_direction_returns_422(
+    api_client: TestClient,
+    ffmpeg_binaries: FfmpegBinaries,
+    direction: str,
+    start_frame: int,
+    end_frame: int,
+) -> None:
+    """Such a run has no frames to cover: it used to succeed having written
+    nothing, so the masks after the edited frame just stayed as they were."""
+    project_id = create_project_with_video(api_client, "propagate wrong side")["project_id"]
+    object_id = _create_object(api_client, project_id)
+
+    response = api_client.post(
+        f"/api/v1/projects/{project_id}/propagate",
+        json={
+            "backend_id": "fake",
+            "object_ids": [object_id],
+            "start_frame": start_frame,
+            "end_frame": end_frame,
+            "direction": direction,
+        },
+    )
+
+    assert response.status_code == 422
+    assert "change the direction or the end frame" in response.json()["detail"]
+    assert api_client.get(f"/api/v1/projects/{project_id}/tracking-runs").json() == []
+
+
 def test_propagate_with_unknown_object_returns_404(
     api_client: TestClient, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
