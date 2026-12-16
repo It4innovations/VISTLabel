@@ -32,7 +32,7 @@ from vistlabel.annotations.frames_service import (
 )
 from vistlabel.annotations.mask_ops import union_masks
 from vistlabel.annotations.occlusion import compute_occlusion_state
-from vistlabel.domain.frames import FrameAnnotation, FrameObjectAnnotation, OcclusionEdge
+from vistlabel.domain.frames import FrameAnnotation, FrameObjectAnnotation
 from vistlabel.domain.labels import LabelDefinition
 from vistlabel.domain.objects import (
     AnnotationMode,
@@ -521,18 +521,7 @@ def _merge_frame(
         for o in frame.inactive_objects
         if o.object_id not in source_ids and not (involved and o.object_id == target_id)
     ]
-    edges: list[OcclusionEdge] = []
-    for edge in frame.occlusion_edges:
-        occluder = target_id if edge.occluder_object_id in source_ids else edge.occluder_object_id
-        occluded = target_id if edge.occluded_object_id in source_ids else edge.occluded_object_id
-        moved = edge.model_copy(
-            update={"occluder_object_id": occluder, "occluded_object_id": occluded}
-        )
-        if occluder != occluded and moved not in edges:
-            edges.append(moved)
-    return frame.model_copy(
-        update={"objects": objects, "inactive_objects": inactive, "occlusion_edges": edges}
-    )
+    return frame.model_copy(update={"objects": objects, "inactive_objects": inactive})
 
 
 def merge_objects(

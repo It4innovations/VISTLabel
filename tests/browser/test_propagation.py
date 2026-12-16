@@ -231,7 +231,8 @@ def test_delete_removes_a_locked_propagated_mask_from_one_frame_only(
     page.fill("#frame-number-input", "9")
     page.locator("#frame-number-input").press("Enter")
     expect(page.locator("#frame-slider")).to_have_value("9", timeout=10_000)
-    page.locator("#frame-canvas").click(position={"x": 5, "y": 60}, button="middle")
+    # Select it in the object list (clicking its name, not one of its buttons).
+    page.locator("#object-list li span", has_text="pipette").click()
     page.once("dialog", lambda dialog: dialog.accept())
     page.keyboard.press("Delete")
     expect(page.locator("#status-line")).to_contain_text("from frame 9 only", timeout=10_000)

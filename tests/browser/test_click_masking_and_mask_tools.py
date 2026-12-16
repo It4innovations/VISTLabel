@@ -142,9 +142,10 @@ def test_propagate_backward_to_the_chosen_end_frame(
     expect(page.locator("#frame-slider")).to_have_value("5", timeout=10_000)
     mask_object(page)
 
-    # Switching the direction moves the end frame to that end of the video.
+    # An end frame before the current one means propagating backward; the
+    # first-frame button fills in 0, typing narrows the range.
     expect(page.locator("#propagation-end-frame")).to_have_value("9")
-    page.select_option("#propagation-direction", "backward")
+    page.click("#propagation-first-frame-button")
     expect(page.locator("#propagation-end-frame")).to_have_value("0")
     page.fill("#propagation-end-frame", "2")
     page.click("#propagate-button")
