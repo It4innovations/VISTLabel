@@ -262,6 +262,112 @@ def test_split_into_parts_and_cut(api_client: TestClient, ffmpeg_binaries: Ffmpe
     assert refused.status_code == 422
 
 
+def test_undo_a_merge_brings_the_objects_and_their_masks_back(
+    api_client: TestClient, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    project_id = create_project_with_video(api_client, "undo merge")["project_id"]
+    objects_url = f"/api/v1/projects/{project_id}/objects"
+    first, second, other = (
+        api_client.post(objects_url, json={"label_id": 0, "label_name": "a"}).json()["object_id"]
+        for _ in range(3)
+    )
+    left = np.zeros((64, 64), dtype=bool)
+    left[5:15, 5:15] = True
+    right = np.zeros((64, 64), dtype=bool)
+    right[40:50, 40:50] = True
+    middle = np.zeros((64, 64), dtype=bool)
+    middle[20:30, 20:30] = True
+    _save_mask(api_client, project_id, 0, first, left)
+    _save_mask(api_client, project_id, 0, second, right)
+    _save_mask(api_client, project_id, 1, second, right)
+    order = [o["object_id"] for o in api_client.get(objects_url).json()["objects"]]
+
+    merged = api_client.post(
+        f"{objects_url}/merge",
+        json={
+            "expected_revision": api_client.get(objects_url).json()["revision"],
+            "object_ids": [first, second],
+        },
+    )
+    assert merged.status_code == 200, merged.text
+    # Another object edited meanwhile, on a frame the merge touched: kept.
+    _save_mask(api_client, project_id, 0, other, middle)
+
+    undo_url = f"/api/v1/projects/{project_id}/edits/{merged.json()['undo_id']}/undo"
+    undone = api_client.post(undo_url)
+    assert undone.status_code == 200, undone.text
+    assert [o["object_id"] for o in api_client.get(objects_url).json()["objects"]] == order
+    assert (_mask_of(api_client, project_id, 0, first) == left).all()
+    assert (_mask_of(api_client, project_id, 0, second) == right).all()
+    assert (_mask_of(api_client, project_id, 1, second) == right).all()
+    assert (_mask_of(api_client, project_id, 0, other) == middle).all()
+    frame1 = api_client.get(f"/api/v1/projects/{project_id}/frames/1/annotations").json()
+    assert [o["object_id"] for o in frame1["objects"]] == [second]
+
+    # Undone already: nothing left to undo.
+    assert api_client.post(undo_url).status_code == 404
+
+
+def test_undo_a_split_and_a_cut(api_client: TestClient, ffmpeg_binaries: FfmpegBinaries) -> None:
+    project_id = create_project_with_video(api_client, "undo split")["project_id"]
+    objects_url = f"/api/v1/projects/{project_id}/objects"
+    obj = api_client.post(objects_url, json={"label_id": 0, "label_name": "a"}).json()["object_id"]
+    mask = np.zeros((64, 64), dtype=bool)
+    mask[5:15, 5:15] = True
+    mask[30:60, 30:40] = True
+    frame = _save_mask(api_client, project_id, 2, obj, mask)
+    split_url = f"/api/v1/projects/{project_id}/frames/2/objects/{obj}/split"
+
+    parts = api_client.post(split_url, json={"expected_revision": frame["revision"]})
+    assert parts.status_code == 200, parts.text
+    cut = api_client.post(
+        split_url,
+        json={
+            "expected_revision": parts.json()["frame"]["revision"],
+            "mode": "cut",
+            "line": [[20, 45], [50, 45]],
+            "thickness": 2,
+        },
+    )
+    assert cut.status_code == 200, cut.text
+    assert len(api_client.get(objects_url).json()["objects"]) == 3
+
+    # Newest first, like Ctrl+Z: the cut, then the split.
+    for result in (cut, parts):
+        undo_url = f"/api/v1/projects/{project_id}/edits/{result.json()['undo_id']}/undo"
+        assert api_client.post(undo_url).status_code == 200
+    assert [o["object_id"] for o in api_client.get(objects_url).json()["objects"]] == [obj]
+    assert (_mask_of(api_client, project_id, 2, obj) == mask).all()
+
+
+def test_undo_is_refused_once_the_objects_changed(
+    api_client: TestClient, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """Undoing would throw away later work on those objects, so it's refused."""
+    project_id = create_project_with_video(api_client, "undo refused")["project_id"]
+    objects_url = f"/api/v1/projects/{project_id}/objects"
+    obj = api_client.post(objects_url, json={"label_id": 0, "label_name": "a"}).json()["object_id"]
+    mask = np.zeros((64, 64), dtype=bool)
+    mask[5:15, 5:15] = True
+    mask[30:40, 30:40] = True
+    frame = _save_mask(api_client, project_id, 2, obj, mask)
+    split = api_client.post(
+        f"/api/v1/projects/{project_id}/frames/2/objects/{obj}/split",
+        json={"expected_revision": frame["revision"]},
+    )
+    assert split.status_code == 200, split.text
+    painted = np.zeros((64, 64), dtype=bool)
+    painted[0:20, 0:20] = True
+    _save_mask(api_client, project_id, 2, obj, painted)
+
+    undo_url = f"/api/v1/projects/{project_id}/edits/{split.json()['undo_id']}/undo"
+    refused = api_client.post(undo_url)
+    assert refused.status_code == 409
+    assert "changed since" in refused.json()["detail"]
+    assert (_mask_of(api_client, project_id, 2, obj) == painted).all()
+    assert api_client.post(f"/api/v1/projects/{project_id}/edits/not-an-id/undo").status_code == 404
+
+
 def test_recolor_a_class(api_client: TestClient, ffmpeg_binaries: FfmpegBinaries) -> None:
     project_id = create_project_with_video(api_client, "colors")["project_id"]
     api_client.put(

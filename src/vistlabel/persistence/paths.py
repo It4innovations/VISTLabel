@@ -71,6 +71,14 @@ def deleted_object_path(project_dir: Path, object_id: str) -> Path:
     return deleted_objects_dir(project_dir) / f"{object_id}.json"
 
 
+def edit_undo_dir(project_dir: Path) -> Path:
+    return project_dir / "annotations" / "undo"
+
+
+def edit_undo_path(project_dir: Path, undo_id: str) -> Path:
+    return edit_undo_dir(project_dir) / f"{undo_id}.json"
+
+
 def events_log_path(project_dir: Path) -> Path:
     return project_dir / "logs" / "events.jsonl"
 

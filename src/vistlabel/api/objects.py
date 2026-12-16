@@ -26,6 +26,8 @@ from vistlabel.annotations.errors import (
 )
 from vistlabel.annotations.mask_ops import cut_mask, split_components
 from vistlabel.annotations.objects_service import (
+    EditUndoConflictError,
+    EditUndoNotFoundError,
     ObjectMergeError,
     create_object,
     delete_class_objects,
@@ -37,6 +39,7 @@ from vistlabel.annotations.objects_service import (
     rename_class_objects,
     restore_objects,
     split_frame_object,
+    undo_edit,
     update_object,
 )
 from vistlabel.api.deps import require_frame_index, require_project_with_video
@@ -86,6 +89,8 @@ class MergeObjectsResult(BaseModel):
     object: ObjectRecord
     merged_object_ids: list[str]
     frame_count: int
+    #: For Undo: ``POST .../edits/{undo_id}/undo``.
+    undo_id: str
 
 
 class SplitMaskRequest(BaseModel):
@@ -100,6 +105,12 @@ class SplitMaskRequest(BaseModel):
 class SplitMaskResult(BaseModel):
     frame: FrameAnnotation
     new_objects: list[ObjectRecord]
+    #: For Undo: ``POST .../edits/{undo_id}/undo``.
+    undo_id: str
+
+
+class UndoEditResult(BaseModel):
+    frame_count: int
 
 
 class MergeLabelRequest(BaseModel):
@@ -326,7 +337,9 @@ def merge_objects_endpoint(
     project."""
     _project, pdir, _timestamps = require_project_with_video(request, project_id)
     try:
-        merged, frames = merge_objects(pdir, payload.object_ids, payload.expected_revision)
+        merged, frames, undo_id = merge_objects(
+            pdir, payload.object_ids, payload.expected_revision
+        )
     except RevisionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ObjectNotFoundError as exc:
@@ -337,6 +350,7 @@ def merge_objects_endpoint(
         object=merged,
         merged_object_ids=[i for i in dict.fromkeys(payload.object_ids) if i != merged.object_id],
         frame_count=frames,
+        undo_id=undo_id,
     )
 
 
@@ -364,7 +378,7 @@ def split_object_mask(
     else:
         parts = split_components
     try:
-        frame, created = split_frame_object(
+        frame, created, undo_id = split_frame_object(
             pdir, frame_index, timestamp, payload.expected_revision, object_id, parts
         )
     except RevisionConflictError as exc:
@@ -373,4 +387,19 @@ def split_object_mask(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ObjectMergeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return SplitMaskResult(frame=frame, new_objects=created)
+    return SplitMaskResult(frame=frame, new_objects=created, undo_id=undo_id)
+
+
+@router.post("/{project_id}/edits/{undo_id}/undo")
+def undo_edit_endpoint(project_id: str, undo_id: str, request: Request) -> UndoEditResult:
+    """Undo an object merge or a mask split/cut: the objects involved get
+    back their masks on every frame, merged-away objects return and split-off
+    ones leave. 409 when those objects have changed since."""
+    _project, pdir, _timestamps = require_project_with_video(request, project_id)
+    try:
+        frames = undo_edit(pdir, undo_id)
+    except EditUndoNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"nothing to undo: {exc}") from exc
+    except EditUndoConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return UndoEditResult(frame_count=frames)
