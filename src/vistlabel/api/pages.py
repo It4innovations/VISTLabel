@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from vistlabel.diagnostics.startup import startup_problems
 from vistlabel.projects.errors import ProjectNotFoundError
 from vistlabel.segmentation.registry import BackendRegistry
 from vistlabel.version import version_label
@@ -39,7 +40,11 @@ def index(request: Request) -> HTMLResponse:
     projects = request.app.state.project_store.list_projects()
     return templates.TemplateResponse(
         request, "index.html",
-        {"projects": projects, "asset_version": asset_version()},
+        {
+            "projects": projects,
+            "asset_version": asset_version(),
+            "startup_problems": startup_problems(request.app),
+        },
     )
 
 

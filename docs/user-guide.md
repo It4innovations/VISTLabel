@@ -494,6 +494,18 @@ earlier exports with their settings and a **Download ZIP** link.
 
 ## System status and theme
 
+When VISTLabel starts, it checks its installation: the workspace folder,
+FFmpeg, the Python libraries it needs, the GPU and every model backend
+that is enabled. Anything wrong shows up in a box at the top of the
+Projects page, for example a missing library, a model whose checkpoint
+was not downloaded, or no GPU visible, with what to do about it. An
+**Error** means part of VISTLabel can't work at all. A **Warning** means
+something is missing or slow. Fix the problem and restart VISTLabel; the
+box disappears once nothing is wrong. The same list is in the server's
+log.
+
+![Problems found when VISTLabel started](images/19-startup-problems.png)
+
 **System status** on the Projects page shows the environment checks
 (storage, FFmpeg, GPU), which model backends are available and why any
 aren't, and basic counters. Mention it when you report a problem. The

@@ -319,6 +319,13 @@ python scripts/benchmark_sam21.py --video tests/fixtures/tiny_test_video.mp4
 The **System status** button on the Projects page shows the same health
 checks, backend availability and counters in the browser.
 
+When the server starts it also checks the installation as a whole: the
+workspace, FFmpeg, the installed versions of the libraries in
+`pyproject.toml` (the `gpu` extra only while a model backend is enabled),
+whether PyTorch loads and sees a GPU, and every enabled backend and the
+default one. Every problem it finds is logged and listed at the top of
+the Projects page.
+
 ## Development
 
 AI agent harnesses were used for selected development, testing, and

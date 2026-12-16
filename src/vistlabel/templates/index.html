@@ -32,6 +32,24 @@
   </header>
 
   <main class="lv-page">
+    {% if startup_problems %}
+    <section class="lv-startup-problems" id="startup-problems" role="alert"
+             aria-labelledby="startup-problems-heading">
+      <h2 id="startup-problems-heading">
+        {{ startup_problems | length }} problem{{ "s" if startup_problems | length != 1 }} found when VISTLabel started
+      </h2>
+      <ul>
+        {% for problem in startup_problems %}
+        <li class="lv-startup-problem lv-startup-problem-{{ problem.severity }}">
+          <span class="lv-startup-problem-severity">{{ "Error" if problem.severity == "error" else "Warning" }}</span>
+          <strong>{{ problem.title }}</strong>
+          <span class="lv-startup-problem-detail">{{ problem.detail }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="lv-hint">Fix them and restart VISTLabel. The server log lists the same.</p>
+    </section>
+    {% endif %}
     <div class="lv-toolbar">
       <div class="lv-search">
         <input

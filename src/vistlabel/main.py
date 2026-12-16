@@ -11,6 +11,8 @@ import mimetypes
 import os
 import sys
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -35,6 +37,7 @@ from vistlabel.auth.account import AccountStore
 from vistlabel.auth.middleware import AuthMiddleware
 from vistlabel.auth.passwords import WeakPasswordError
 from vistlabel.auth.sessions import LoginRateLimiter, SessionStore
+from vistlabel.diagnostics.startup import startup_problems
 from vistlabel.jobs.manager import JobManager
 from vistlabel.logging_config import configure_logging
 from vistlabel.projects.store import ProjectStore
@@ -55,12 +58,21 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Before the first request: a broken installation shows up in the log
+    # at once and on the Projects page, not when someone first segments.
+    startup_problems(app)
+    yield
+
+
 def create_app(settings: AppSettings | None = None) -> FastAPI:
     settings = settings or load_settings()
     configure_logging(settings.logging)
 
-    app = FastAPI(title="VISTLabel", version=package_version())
+    app = FastAPI(title="VISTLabel", version=package_version(), lifespan=_lifespan)
     app.state.started_at_monotonic = time.monotonic()
+    app.state.startup_problems = None
     app.state.settings = settings
     app.state.registry = build_registry(settings)
     app.state.accounts = AccountStore(settings.workspace.root)

@@ -73,7 +73,7 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | `exports/` | `service.py` export orchestration; `frame_selection.py` policies, negatives, splits, leakage; `yolo_writer.py`; `coco_writer.py`; `polygon.py` contours, boxes, `minimal_bridge`. |
 | `validation/` | `engine.py` pure checks used by the export report. |
 | `persistence/` | `atomic.py`, `jsonl.py`, `rle.py`, `migrations.py`, `locks.py`, `paths.py`, `safety.py`. |
-| `diagnostics/` | `system.py` health checks; `models.py` backend smoke test CLI. |
+| `diagnostics/` | `system.py` health checks; `startup.py` installation check run once at startup (the app's lifespan) -- workspace, FFmpeg, library versions against `pyproject.toml`, PyTorch/GPU and backend availability -- logged and listed on the Projects page; `models.py` backend smoke test CLI. |
 | `help/` | `markdown.py` dependency-free, escaping Markdown renderer; `shortcuts.py` shortcut registry. |
 | `templates/`, `static/` | HTML templates; JS, CSS, help JSON, IT4I logo. |
 

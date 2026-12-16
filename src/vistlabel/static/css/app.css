@@ -347,6 +347,66 @@ a:hover {
   padding: 24px 16px 64px;
 }
 
+/* problems found when the server started (diagnostics/startup.py) */
+.lv-startup-problems {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  background: var(--lv-warning-bg);
+  border: 1px solid var(--lv-warning-border);
+  border-radius: var(--lv-radius);
+}
+
+.lv-startup-problems h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.lv-startup-problems ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.lv-startup-problem {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  font-size: 13px;
+}
+
+.lv-startup-problem-severity {
+  grid-row: span 2;
+  align-self: start;
+  padding: 1px 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  text-transform: uppercase;
+  border: 1px solid currentColor;
+  border-radius: var(--lv-radius);
+}
+
+.lv-startup-problem-error .lv-startup-problem-severity {
+  color: var(--lv-danger);
+}
+
+.lv-startup-problem-warning .lv-startup-problem-severity {
+  color: var(--lv-warning);
+}
+
+.lv-startup-problem-detail {
+  color: var(--lv-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.lv-startup-problems .lv-hint {
+  margin: 0;
+}
+
 .lv-toolbar {
   display: flex;
   align-items: center;
