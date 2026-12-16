@@ -313,3 +313,27 @@ def test_propagate_to_box_keeps_a_frame_of_the_video(
     expect(end_frame).to_have_value("9")
     page.click("#propagation-first-frame-button")
     expect(end_frame).to_have_value("0")
+
+
+def test_refused_propagation_request_clears_the_starting_text(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """A request the server refuses (here: backend unavailable) starts no
+    job, so the run status must not keep saying "starting..."."""
+    _seed_object_on_frame(page, live_server_url, "propagate refused ui", 0)
+    page.route(
+        "**/propagate",
+        lambda route: route.fulfill(
+            status=409,
+            content_type="application/json",
+            body='{"detail": "backend \'sam3\' is unavailable: disabled in configuration"}',
+        ),
+    )
+
+    page.click("#propagate-button")
+
+    expect(page.locator("#status-line")).to_contain_text(
+        "Propagation request failed: backend 'sam3' is unavailable"
+    )
+    expect(page.locator("#propagation-status")).to_have_text("")
+    expect(page.locator("#propagate-button")).to_be_enabled()

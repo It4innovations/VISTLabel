@@ -2383,6 +2383,7 @@ async function startPropagation() {
   setPropagationRunning(true);
   els.propagationStatus.textContent = "starting...";
   let notified = false;
+  let started = false;
   try {
     const { job_id: jobId } = await apiJson(
       "POST", `/api/v1/projects/${projectId}/propagate`,
@@ -2394,6 +2395,7 @@ async function startPropagation() {
       }
     );
     state.propagationJobId = jobId;
+    started = true;
     const record = await pollJobUntilDone(jobId);
     state.propagationJobId = null;
     let message;
@@ -2415,6 +2417,8 @@ async function startPropagation() {
   } catch (error) {
     const message = `Propagation request failed: ${error.detail || error.message}`;
     setStatus(message);
+    // No job: nothing is "starting..." any more. A run's own state stays.
+    if (!started) els.propagationStatus.textContent = "";
     if (!notified) notifyPropagationDone(false, message);
   } finally {
     state.propagationJobId = null;
