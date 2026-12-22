@@ -38,7 +38,7 @@
     </div>
 
     <div class="lv-job-group">
-      <button type="button" class="lv-icon-button" id="undo-button" title="Undo (Ctrl+Z)">
+      <button type="button" class="lv-icon-button" id="undo-button" title="Undo a brush stroke, delete, merge, split or cut (Ctrl+Z)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 7v6h6" /><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
         </svg>
@@ -94,18 +94,11 @@
       </select>
     </label>
 
-    <button type="button" class="lv-icon-button" id="open-auto-preannotate-button" title="Automatic pre-annotation">
+    <button type="button" class="lv-icon-button" id="open-add-media-button" title="Add videos or images after the last frame">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="m12 3 1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" /><path d="M18 15.5 19 18l2.5 1-2.5 1-1 2.5-1-2.5L14.5 19l2.5-1z" />
+        <rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 9v6M9 12h6" />
       </svg>
-      Auto
-    </button>
-
-    <button type="button" class="lv-icon-button" id="open-tracking-runs-button" title="Propagation runs">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M3 12a9 9 0 1 0 9-9" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" />
-      </svg>
-      Runs
+      Add data
     </button>
 
     <button
@@ -119,6 +112,20 @@
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" />
       </svg>
       Export
+    </button>
+
+    <button type="button" class="lv-icon-button" id="open-tracking-runs-button" title="Propagation runs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 9-9" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" />
+      </svg>
+      Runs
+    </button>
+
+    <button type="button" class="lv-icon-button" id="open-auto-preannotate-button" title="Automatic pre-annotation">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m12 3 1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" /><path d="M18 15.5 19 18l2.5 1-2.5 1-1 2.5-1-2.5L14.5 19l2.5-1z" />
+      </svg>
+      Auto
     </button>
 
     {# A new tab, so reading the help never leaves an edit or a running
@@ -156,34 +163,47 @@
 
   <main id="annotation-app">
     <div class="lv-tool-rail" id="toolbar" role="toolbar" aria-label="Annotation tools">
-      <button type="button" class="tool-button" data-tool="point_positive" title="Positive point (P or 1)" aria-label="Positive point">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <circle cx="12" cy="12" r="8" /><path d="M12 8.5v7M8.5 12h7" />
+      <button type="button" class="tool-button" data-tool="select" title="Select (1). Click a mask to select it, Shift+click adds it to the selection. Right click a mask: split, merge or change the class." aria-label="Select">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 3l14 8-6 2-3 6z" />
         </svg>
+        <span class="tool-key" aria-hidden="true">1</span>
       </button>
-      <button type="button" class="tool-button" data-tool="point_negative" title="Negative point (N or 2)" aria-label="Negative point">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <circle cx="12" cy="12" r="8" /><path d="M8.5 12h7" />
-        </svg>
+      <button type="button" class="tool-button" data-tool="segment" title="Add / remove points (2). Masks the selected object: left click adds a point (this belongs to it), right click removes an area. Confirm Mask (Enter) saves the mask, Refuse Mask (Esc) discards it." aria-label="Add or remove points">
+        <span class="tool-pair" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+          <span class="tool-slash">/</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14" /></svg>
+        </span>
+        <span class="tool-key" aria-hidden="true">2</span>
       </button>
 
       <span class="lv-rail-divider"></span>
 
-      <button type="button" class="tool-button" data-tool="brush" title="Brush (B or 3). Left-drag paints, right-drag erases." aria-label="Brush">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9.5 14.5 19 5a2.1 2.1 0 0 1 3 3l-9.5 9.5" />
-          <path d="M9.5 14.5a3 3 0 0 1 0 4.2c-1.5 1.5-5 1.3-7 1.3.8-1.8.3-4.5 1.8-6a3 3 0 0 1 4.2 0z" />
-        </svg>
+      <button type="button" class="tool-button" data-tool="brush" title="Brush / eraser (3). Paints the selected object: left-drag paints, right-drag erases. Shift + mouse wheel changes the size." aria-label="Brush or eraser">
+        <span class="tool-pair" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.5 14.5 19 5a2.1 2.1 0 0 1 3 3l-9.5 9.5" />
+            <path d="M9.5 14.5a3 3 0 0 1 0 4.2c-1.5 1.5-5 1.3-7 1.3.8-1.8.3-4.5 1.8-6a3 3 0 0 1 4.2 0z" />
+          </svg>
+          <span class="tool-slash">/</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m4 16 6-6 7 7-3 3H7z" /><path d="M10 10 15 5l6 6-4 4" /><path d="M4 21h16" />
+          </svg>
+        </span>
+        <span class="tool-key" aria-hidden="true">3</span>
       </button>
-      <button type="button" class="tool-button" data-tool="eraser" title="Eraser (E or 4)" aria-label="Eraser">
+      <button type="button" class="tool-button" data-tool="cut" title="Cut (4). Drag a line across the selected mask to cut it in two; every piece becomes its own object. Undo (Ctrl+Z) joins them again." aria-label="Cut">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m4 16 6-6 7 7-3 3H7z" /><path d="M10 10 15 5l6 6-4 4" /><path d="M4 21h16" />
+          <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12" />
         </svg>
+        <span class="tool-key" aria-hidden="true">4</span>
       </button>
-      <button type="button" class="tool-button" data-tool="axis_hint" title="Axis hint (A or 5)" aria-label="Axis hint">
+      <button type="button" class="tool-button" data-tool="axis_hint" title="Axis hint (5)" aria-label="Axis hint">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <circle cx="6" cy="18" r="2.2" /><circle cx="18" cy="6" r="2.2" /><path d="m8 16 8-8" />
         </svg>
+        <span class="tool-key" aria-hidden="true">5</span>
       </button>
     </div>
 
@@ -199,8 +219,8 @@
 
       <div class="lv-action-bar">
         <div class="lv-action-group">
-          <button type="button" id="accept-candidate-button" disabled>Accept candidate</button>
-          <button type="button" id="clear-points-button">Clear points</button>
+          <button type="button" id="confirm-mask-button" title="Save the mask your clicks made (Enter); the object stays selected. Until then it is not saved." disabled>Confirm Mask</button>
+          <button type="button" id="refuse-mask-button" title="Discard the mask your clicks made; the object keeps the mask it had (Esc)" disabled>Refuse Mask</button>
           <button type="button" id="save-axis-hint-button" disabled>Save axis hint</button>
           <button type="button" id="delete-axis-hint-button" title="Remove the saved axis hint from the selected object" disabled>Delete axis hint</button>
         </div>
@@ -273,24 +293,23 @@
               <button type="button" class="lv-btn" id="concept-dismiss-button">Dismiss results</button>
             </div>
           </section>
-          <div id="new-object-controls">
-            <input
-              type="text"
-              id="new-object-label"
-              list="object-label-suggestions"
-              placeholder="Object name"
-              aria-label="New object name"
-              maxlength="200"
-              autocomplete="off"
-            />
-            <datalist id="object-label-suggestions"></datalist>
-            <button type="button" id="add-object-button">+ New</button>
-          </div>
-          <details id="class-section" hidden>
-            <summary>Class order <span id="class-count"></span></summary>
-            <p class="lv-hint">The number is the class id in exports (YOLO and COCO).</p>
+          <section id="class-section" aria-label="Classes">
+            <div class="lv-panel-heading">Classes <span id="class-count"></span></div>
+            <p class="lv-hint"><strong>Add</strong> creates a new object of the class and selects it: click it in the frame (2) or paint it (3). The number is the class id in exports.</p>
             <ol id="class-list"></ol>
-          </details>
+            <div id="new-class-controls">
+              <input type="text" id="new-class-name" placeholder="New class name"
+                     aria-label="New class name" maxlength="200" autocomplete="off" />
+              <button type="button" id="add-class-button">+ Add class</button>
+            </div>
+            <datalist id="object-label-suggestions"></datalist>
+          </section>
+          <div class="lv-panel-heading">Objects</div>
+          <div id="object-actions">
+            <button type="button" id="merge-objects-button" title="Merge the selected objects of one class into one, on every frame (J). Shift+click objects to select several. Undo (Ctrl+Z) splits them again." disabled>Merge</button>
+            <button type="button" id="split-object-button" title="Split the selected mask on this frame into its separate parts. Undo (Ctrl+Z) joins them again." disabled>Split into parts</button>
+            <button type="button" id="delete-objects-button" title="Delete the selected objects on every frame (Delete)" disabled>Delete</button>
+          </div>
           <ul id="object-list"></ul>
           <button type="button" id="toggle-offframe-objects" class="lv-link-button" hidden></button>
         </div>
@@ -353,6 +372,10 @@
         <summary>Appearance</summary>
         <div class="lv-appearance-body">
           <div class="lv-slider-row">
+            <label for="brush-radius" title="Shift + mouse wheel over the frame">Brush / eraser size <span id="brush-radius-value">10</span></label>
+            <input type="range" id="brush-radius" min="1" max="100" value="10" />
+          </div>
+          <div class="lv-slider-row">
             <label for="mask-opacity">Mask opacity</label>
             <input type="range" id="mask-opacity" min="0" max="100" value="55" />
           </div>
@@ -364,10 +387,6 @@
             <label for="zoom-slider" title="Ctrl + mouse wheel over the frame">Zoom</label>
             <input type="range" id="zoom-slider" min="25" max="300" value="100" />
           </div>
-          <div class="lv-slider-row">
-            <label for="brush-radius" title="Shift + mouse wheel over the frame">Brush / eraser radius</label>
-            <input type="range" id="brush-radius" min="1" max="60" value="10" />
-          </div>
         </div>
       </details>
     </aside>
@@ -376,6 +395,32 @@
   {% include "_export_dialog.html" %}
   {% include "_auto_preannotate_dialog.html" %}
   {% include "_tracking_runs_dialog.html" %}
+
+  <div class="lv-modal-backdrop" id="add-media-modal" hidden>
+    <div class="lv-modal" role="dialog" aria-modal="true" aria-labelledby="add-media-heading">
+      <div class="lv-modal-header">
+        <h2 id="add-media-heading">Add videos or images</h2>
+        <button type="button" class="lv-modal-close" id="add-media-close" aria-label="Close">&times;</button>
+      </div>
+      <form class="lv-modal-body" id="add-media-form">
+        <p class="lv-hint">
+          The files are appended after the last frame, fitted into the project's
+          frame size. Existing frames and masks stay as they are.
+        </p>
+        <label for="add-media-files">Files</label>
+        <input type="file" id="add-media-files" name="files" multiple required
+               accept="video/*,image/*,.mp4,.mov,.avi,.mkv,.webm,.jpg,.jpeg,.png,.bmp,.tif,.tiff,.webp" />
+        <label for="add-media-nth">Keep every n-th video frame</label>
+        <input type="number" id="add-media-nth" name="keep_every_nth" min="1" value="1" class="lv-input" />
+        <progress id="add-media-progress" max="100" value="0" hidden></progress>
+        <p id="add-media-status" role="status"></p>
+      </form>
+      <div class="lv-modal-footer">
+        <button type="button" class="lv-btn" id="add-media-cancel">Cancel</button>
+        <button type="submit" form="add-media-form" class="lv-btn lv-btn-primary" id="add-media-submit">Add</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="{{ url_for('static', path='js/annotation-canvas.js') }}?v={{ asset_version }}"></script>
 </body>

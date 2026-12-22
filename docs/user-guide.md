@@ -34,12 +34,12 @@ workspace's header. Sign out on a shared computer.
 ## Workflow at a glance
 
 1. [Sign in](#sign-in).
-2. [Create a project](#create-a-project) from an MP4 video, or from an
-   existing COCO or YOLO dataset.
+2. [Create a project](#create-a-project) from videos and images, or from
+   an existing COCO or YOLO dataset, and name its classes.
 3. Open it and [create an object](#create-an-object) for each thing you
-   want segmented. The name you type is its class.
-4. [Segment it with point prompts](#point-prompts) and accept the
-   candidate mask, then fix the edges with the
+   want segmented: **Add** next to its class.
+4. [Segment it with point prompts](#point-prompts) and click
+   **Confirm Mask**, then fix the edges with the
    [brush and eraser](#brush-and-eraser).
 5. [Propagate](#propagation) the masks forwards or backwards through the
    video.
@@ -83,17 +83,31 @@ Each card has:
 
 Click **Create project**, give it a name and pick the source.
 
-**MP4 video.** Choose the file, then optionally:
+**Videos and images.** Choose one or more files: videos (MP4, MOV, AVI,
+MKV, WebM and others) and single images (JPG, PNG, BMP, TIFF, WebP), in
+any mix. They play in the order you choose them in: a video adds its
+frames, an image one frame. Every file is fitted to the size of the first
+one, keeping its aspect ratio, with black around it where it doesn't fill
+the frame.
 
-- **Resolution**: keep the native size, fit inside 1920×1080, or fit
-  inside a custom width and height. The aspect ratio is kept and a video
-  is never upscaled.
+- **Classes**: how many classes the project has, and their names and
+  colors. The order is the class number in exports. **+ Add class** adds
+  a row, **✕** removes one. You can change all of it later in the
+  workspace's [Classes](#classes) section.
+- **Resolution**: keep the native size, fit inside 1920×1080 or
+  1280×720, or fit inside a custom width and height. The aspect ratio is
+  kept and nothing is upscaled.
 - **Frames**: keep every frame, keep every *n*th frame (frames 0, n, 2n,
-  ...) or resample to a target frame rate, which must not exceed the
-  video's own.
+  ... of each video) or resample to a target frame rate. The target frame
+  rate works only for a single video and must not exceed its own.
+- **Playback frames per second** sets how fast a project made only of
+  images plays. With a video among the files, the video's frame rate is
+  used.
 
-The video is re-encoded once at upload when either option changes it, and
-the card notes what it was converted from.
+A single video is re-encoded once at upload when an option changes it,
+and the card notes what it was converted from. Several files are always
+combined into one video for the project. You can
+[add more videos or images](#add-videos-or-images) to the project later.
 
 **COCO or YOLO dataset (.zip).** The images become the project's frames,
 one image per frame, in filename order, played back at the frame rate you
@@ -108,7 +122,7 @@ see [Hand a project to someone else](#hand-a-project-to-someone-else).
 
 Uploads show a progress bar and can be cancelled.
 
-![Create project dialog with a custom resolution](images/03-create-project.png)
+![Create project dialog with a video and two classes](images/03-create-project.png)
 
 ![Projects page after the upload, with the new project card](images/04-projects-after-upload.png)
 
@@ -149,17 +163,21 @@ message then says to update.
 The workspace has four areas:
 
 - the **header**: back to Projects, undo and redo, frame navigation and
-  playback, the segmentation **Backend**, the project **Status**, and the
-  **Auto**, **Runs**, **Export** and **Help** buttons;
-- the **tool rail** on the left: positive point, negative point, brush,
-  eraser and axis hint;
+  playback, the segmentation **Backend** and the project **Status**, then
+  **Add data**, **Export**, **Runs**, **Auto**, **Help**, **Sign out**
+  and the theme button;
+- the **tool rail** on the left, one tool per number key:
+  **1** Select, **2** add / remove points (+/−), **3** brush / eraser,
+  **4** Cut and **5** axis hint. The small number on each button is its
+  key;
 - the **frame** in the middle, with the action bar and a status line
   under it. The status line reports what each action did, or why it
   couldn't;
 - the **side panel** on the right, with the Objects, Review, Queue and
   Splits tabs and the Appearance settings.
 
-Everything you change is saved as you go. There is no Save button.
+Everything you change is saved as you go. There is no Save button; only a
+mask made by [clicking points](#point-prompts) waits for **Confirm Mask**.
 
 ![Annotation workspace: header, tool rail, frame, action bar and side panel](images/05-workspace-empty.png)
 
@@ -174,15 +192,27 @@ playback first, so an edit always lands on the frame you see.
 VISTLabel remembers the last frame and the selected object per project and
 reopens there.
 
+### Add videos or images
+
+**Add data** in the header adds more videos or images to the project. They
+are appended after the last frame and fitted into the project's frame
+size, the same way as when [creating a project](#create-a-project).
+**Keep every n-th video frame** thins the videos you add. Existing frames,
+their masks, review states and splits stay as they are. Wait for a running
+propagation or export to finish first: VISTLabel refuses to add data while
+a job of the project is running.
+
+![Add videos or images dialog](images/20-add-data.png)
+
 ### Appearance
 
+- **Brush / eraser size** sets the brush radius. <kbd>Shift</kbd> + mouse
+  wheel over the frame changes it too.
 - **Mask opacity** sets how strongly masks are drawn over the frame.
 - **Show bounding boxes** draws each object's box and class, exactly as a
   bounding-box export would write it.
 - **Zoom** scales the frame. <kbd>Ctrl</kbd> + mouse wheel over the frame
   zooms around the pointer.
-- **Brush / eraser radius**. <kbd>Shift</kbd> + mouse wheel over the frame
-  changes it too.
 
 These settings only change what you see. Nothing in them is saved into the
 annotations.
@@ -193,26 +223,82 @@ An **object** is one instance tracked through the video, such as one
 pipette. Its **class** is the name it's exported under, such as
 `pipette`. Several objects can share a class.
 
+### Classes
+
+The **Classes** section at the top of the **Objects** tab lists the
+project's classes. The number in front of each class is its class id in
+YOLO and COCO exports. A class stays in the list even when no object uses
+it.
+
+- Type a name under the list and press **+ Add class** (or
+  <kbd>Enter</kbd>) to add a class.
+- The color square sets the class's color on the frame.
+- **Add** [creates a new object](#create-an-object) of the class.
+- **↑ / ↓** move a class, which renumbers it in every later export.
+- Edit the name and press <kbd>Enter</kbd> to rename the class for all its
+  objects. Renaming it to another class's name offers to merge the two.
+- **Merge** moves every object of the class into another class you pick.
+  The other class keeps its place in the order.
+- **✕** deletes the class with all its objects and their masks after you
+  confirm. Undo brings them back. A class with a locked object can't be
+  deleted.
+
 ### Create an object
 
-In the **Objects** tab, type a name and press **+ New** or
-<kbd>Enter</kbd>. Classes you've already used are suggested as you type.
-The new object is selected straight away, so you can start
-[segmenting](#point-prompts) it.
+Press **Add** next to the object's class. The new object is selected
+straight away and the add / remove points tool (<kbd>2</kbd>) is picked,
+so you can [click it in the frame](#point-prompts), or switch to the
+[brush](#brush-and-eraser) (<kbd>3</kbd>) and paint it. Press **Add**
+again for every further object, also of the same class.
 
-The list shows the objects on the current frame, the selected object, and
-new objects that don't have a mask yet. **Show N not on this frame** under
-the list shows the rest. Click an object to select it. Each row shows the
-object's state on this frame: `visible`, `partially_occluded` (the mask has
-several separate parts), `fully_occluded` (empty), `inactive` or `hidden`.
+The **Objects** list shows the objects on the current frame, the selected
+ones, and new objects that don't have a mask yet. **Show N not on this
+frame** under the list shows the rest. Click an object to select it,
+<kbd>Shift</kbd>+click to add it to the selection. Each row shows the
+object's state on this frame: `visible`, `partially_occluded` (the mask
+has several separate parts), `fully_occluded` (empty) or `inactive`.
 Hover over the name to see why a frame was flagged for review.
+
+### Select tool and the object menu
+
+With the **Select** tool (<kbd>1</kbd>), click a mask in the frame to
+select its object, <kbd>Shift</kbd>+click to add more objects to the
+selection, or click an empty spot to clear it. <kbd>Esc</kbd> clears it
+too.
+
+Right click a mask to open the **object menu**. Its first item depends on
+the selection:
+
+- **Split into parts** with one object selected whose mask has separate
+  parts on this frame;
+- **Merge N objects** with two or more objects of the same class selected.
+
+Under it are the project's classes: picking one moves every selected
+object to that class, on every frame. The **Class ▾** button in an
+object's row opens the same menu for that object.
+
+![Object menu of an object with two parts: Split into parts, then the classes](images/21-object-menu.png)
+
+### Merge, split and cut
+
+- **Merge** (<kbd>J</kbd>, or the **Merge** button above the object list)
+  joins the selected objects of one class into the first selected one, on
+  every frame: their masks become one mask, and the other objects leave
+  the project. Use it when one thing ended up as two objects, for example
+  after a propagation lost it and you created it anew.
+- **Split into parts** turns the separate parts of the selected object's
+  mask on the current frame into separate objects of the same class. The
+  largest part stays with the object.
+- The **Cut** tool (<kbd>4</kbd>): drag a line across a mask to cut it in
+  two. Each piece becomes its own object, as with Split. <kbd>Esc</kbd>
+  cancels a line you are drawing.
+
+[Undo](#undo-and-redo) reverts a merge, a split or a cut.
 
 ### Per-frame controls
 
 These act on the current frame only:
 
-- **Hide / Show** (<kbd>H</kbd>) stops drawing the mask on this frame.
-  This is view only: the mask is still saved and exported.
 - **Deactivate / Activate** (<kbd>D</kbd>) takes the object off this
   frame and out of its export, for example when it has left the view. The
   mask is kept, so **Activate** restores it exactly. A propagation run
@@ -225,27 +311,15 @@ These act on the current frame only:
 
 These act on the object on every frame:
 
-- **Class** turns the name into a text box. <kbd>Enter</kbd> moves the
-  object to the typed class on every frame and <kbd>Esc</kbd> cancels. A
-  class no other object uses leaves the class list.
+- **Class ▾** opens the list of the project's classes; picking one moves
+  the object to that class on every frame.
 - **Lock / Unlock**: a locked object can't be deleted, neither on its own
-  nor with its class. You can still edit, hide and deactivate it.
+  nor with its class. You can still edit and deactivate it.
 - **Delete** removes the object and its masks from the whole project after
-  you confirm. [Undo](#undo-and-redo) brings it back.
-
-### Class order
-
-The **Class order** section lists the project's classes. The number in
-front of each class is its class id in YOLO and COCO exports.
-
-- **↑ / ↓** move a class, which renumbers it in every later export.
-- Edit the name and press <kbd>Enter</kbd> to rename the class for all its
-  objects. Renaming it to another class's name offers to merge the two.
-- **Merge** moves every object of the class into another class you pick.
-  The other class keeps its place in the order.
-- **✕** deletes the class with all its objects and their masks after you
-  confirm. Undo brings them back. A class with a locked object can't be
-  deleted.
+  you confirm. <kbd>Delete</kbd> does the same for every selected object.
+  With only locked objects selected, it removes just their masks on the
+  current frame.
+  [Undo](#undo-and-redo) brings a deleted object back.
 
 ## Segmenting with SAM
 
@@ -274,34 +348,43 @@ administrator to enable a backend.
 
 ### Point prompts
 
-1. Select an object.
-2. Pick **Positive point** (<kbd>P</kbd> or <kbd>1</kbd>) and click on
-   the object. The model returns a **candidate** mask, drawn over the
-   frame, and the status line shows its part count and score.
-3. Add more positive points to grow the mask, or **Negative point**
-   (<kbd>N</kbd> or <kbd>2</kbd>) clicks on areas that must not be
-   included. Each click refines the same candidate.
-4. Click **Accept candidate** to save it as the object's mask on this
-   frame, or **Clear points** to start over.
+1. Select an object, or [create one](#create-an-object) with **Add**.
+2. Pick **Add / remove points** (<kbd>2</kbd>) and left click on the
+   object. The model returns a mask, drawn over the frame, and the status
+   line shows its score.
+3. Left click more points to grow the mask, or right click on areas that
+   must not be included. Each click refines the same mask.
+4. Click **Confirm Mask** (<kbd>Enter</kbd>) to save it as the object's
+   mask on this frame. The object stays selected. **Refuse Mask**
+   (<kbd>Esc</kbd>) discards the clicks instead, and the object keeps the
+   mask it had.
 
-Nothing is saved until you accept.
+Nothing is saved until you confirm: moving to another frame or object
+discards the clicked mask, and a propagation won't start while one is
+waiting. A confirmed mask replaces the object's previous mask on this
+frame. Clicking with nothing selected doesn't make an object: press
+**Add** next to a class first.
 
-![Candidate mask after a positive point prompt (Fake Backend)](images/06-point-prompt.png)
+![Mask made by a point prompt, waiting for Confirm Mask (Fake Backend)](images/06-point-prompt.png)
 
 ### Several visible parts
 
 When something covers the middle of an object, such as fingers over a
-pipette, the object shows up as separate visible parts. Segment and
-accept the first part, then hold <kbd>Shift</kbd> while clicking a point
-on the next one: the candidate is the saved mask plus that part, instead
-of a new mask replacing it. Accept it, and repeat for each further part.
-The parts stay one object, and the area between them stays unlabelled.
+pipette, the object shows up as separate visible parts. Left click a
+point on **every** visible part before you click **Confirm Mask**: the
+mask then holds all the parts as one object, and the area between them
+stays unlabelled. To add a part to a mask you already confirmed, paint it
+with the [brush](#brush-and-eraser); new clicks would replace the whole
+mask.
 
-Put a positive point on **every** visible part before you propagate. A
-single point that ends up under whatever covers the object is often lost for the rest of
-the video, while one point per part tracks through the occlusion.
+Mark every visible part before you propagate. A single part that ends up
+under whatever covers the object is often lost for the rest of the
+video, while one point per part tracks through the occlusion. If the
+parts are really separate objects, [Split into parts](#merge-split-and-cut)
+makes them that.
 
 ![An object with two visible parts (partially_occluded) and the finger covering it](images/09-occlusion-multipart.png)
+
 
 ### Find objects by description
 
@@ -320,46 +403,50 @@ list, so a wide range takes a while. The job shows its progress and can be
 cancelled.
 
 A detection whose class isn't one of this project's classes is skipped. If
-a run finds nothing, the class names probably don't match yet: create one
-object of each class by hand first.
+a run finds nothing, the class names probably don't match yet: add the
+detector's classes in the [Classes](#classes) section first.
 
 ## Brush and eraser
 
-Select an object, then pick **Brush** (<kbd>B</kbd> or <kbd>3</kbd>) to
-paint onto its mask or **Eraser** (<kbd>E</kbd> or <kbd>4</kbd>) to remove
-from it. With the brush, a right-drag erases, so you don't have to switch
-tools. The ring under the pointer shows the radius (dashed for the
-eraser). Change the radius in Appearance or with <kbd>Shift</kbd> + mouse
-wheel.
+Select an object, then pick **Brush / eraser** (<kbd>3</kbd>). A
+left-drag paints onto the object's mask and a right-drag erases from it.
+The ring under the pointer shows the size. Change it in
+[Appearance](#appearance) or with <kbd>Shift</kbd> + mouse wheel.
 
 Each stroke is saved when you release the mouse. A brush-edited mask
 counts as manually edited: the **Manually edited only** export option
 picks exactly those frames. A later propagation run over the frame does
 replace it.
 
-Brush and eraser don't work on an object deactivated on the frame; press
-<kbd>D</kbd> to activate it first.
+The brush paints only the selected object. With nothing selected it says
+so: select an object, or press **Add** next to a class. It doesn't work on
+an object deactivated on the frame; press <kbd>D</kbd> to activate it
+first.
 
 ![Mask corrected with the brush](images/07-brush.png)
+
 
 ## Undo and redo
 
 **Undo** (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) reverts the last brush or eraser
-stroke, and also brings back a deleted object, or a class deleted with ✕,
-with all its masks on every frame. **Redo** (<kbd>Ctrl</kbd>+<kbd>Y</kbd>)
-re-applies it.
+stroke, [merge, split or cut](#merge-split-and-cut), and also brings back
+a deleted object, or a class deleted with ✕, with all its masks on every
+frame. **Redo** (<kbd>Ctrl</kbd>+<kbd>Y</kbd>) re-applies it.
 
 Brush and eraser strokes can be undone while you stay on the same object
-and frame. Deletes stay undoable while the page is open, across frame
-changes; strokes made after a delete are undone first. Reloading the page
-clears the undo history.
+and frame. Deletes, merges, splits and cuts stay undoable while the page
+is open, across frame changes; strokes made after them are undone first.
+A merge, split or cut can't be undone any more once its objects have been
+changed since, for example by a propagation; VISTLabel then says so and
+leaves everything as it is. Reloading the page clears the undo history.
+
 
 ## Propagation
 
 Propagation carries masks from the current frame through the rest of the
 video with the selected backend (SAM 2.1, SAM 3 or YOLO + SAM).
 
-1. Go to a frame where your objects have good, accepted masks.
+1. Go to a frame where your objects have good, confirmed masks.
 2. In the action bar, type the frame to stop at into **Propagate to:**,
    or click **⇤** for the first frame or **⇥** for the last one. A frame
    before the current one propagates backwards, a frame after it
@@ -373,7 +460,7 @@ the selected one. To leave an object out, deactivate it on this frame
 run. Frames already written are kept.
 
 Propagation replaces the propagated objects' masks on every frame of the
-range, including ones you edited with the brush or eraser or deactivated.
+range, including ones you edited with the brush or deactivated.
 Only the current frame, the one it starts from, is left as it is. Frames
 where the result looks doubtful, such as an object disappearing or reappearing, its area jumping,
 or its part count changing, are flagged for [review](#review-queue).
@@ -397,7 +484,7 @@ from its last saved frame only when you resume it.
 ## Axis hints
 
 For a long, thin object, pick **Axis hint**
-(<kbd>A</kbd> or <kbd>5</kbd>) and click two or more points along the
+(<kbd>5</kbd>) and click two or more points along the
 object's main axis, then **Save axis hint**. The hint belongs to the
 selected object. **Delete axis hint** removes it.
 
@@ -525,10 +612,11 @@ which your browser remembers.
 
 Letter and number shortcuts don't fire while you type in a text field, and
 they leave browser shortcuts such as <kbd>Ctrl</kbd>+<kbd>R</kbd> alone.
-The number keys go by physical key, so they also work on a Czech keyboard
-(<kbd>+</kbd> <kbd>ě</kbd> <kbd>š</kbd> <kbd>č</kbd> <kbd>ř</kbd>). Tool
-shortcuts keep working right after you use a slider or checkbox; only the
-arrow keys move the slider then.
+The tools are on the number keys <kbd>1</kbd> to <kbd>5</kbd>, on the
+number row or the numeric keypad. They go by physical key, so they also
+work on a Czech keyboard (<kbd>+</kbd> <kbd>ě</kbd> <kbd>š</kbd>
+<kbd>č</kbd> <kbd>ř</kbd>). Tool shortcuts keep working right after you
+use a slider or checkbox; only the arrow keys move the slider then.
 
 <!-- shortcuts:begin -->
 | Keys | Where | Action |
@@ -536,22 +624,28 @@ arrow keys move the slider then.
 | `Space` | workspace | Play / pause the frames (also while the frame slider or number box has focus) |
 | `←` | workspace | Previous frame |
 | `→` | workspace | Next frame |
-| `Ctrl+Z` | workspace | Undo the last brush or eraser stroke, or bring back a deleted object or class |
+| `Ctrl+Z` | workspace | Undo the last brush stroke, merge, split or cut, or bring back a deleted object or class |
 | `Ctrl+Y` | workspace | Redo |
-| `P / 1` | workspace | Positive point tool |
-| `N / 2` | workspace | Negative point tool |
-| `B / 3` | workspace | Brush tool |
-| `E / 4` | workspace | Eraser tool |
-| `A / 5` | workspace | Axis hint tool |
-| `H` | workspace | Hide / show the selected object's mask on this frame (view only, still exported) |
+| `1` | workspace | Select tool: click a mask to select it; right click a mask to split, merge or change the class |
+| `2` | workspace | Add / remove points (+/-): left click masks the selected object, right click removes an area; Confirm Mask (Enter) saves the mask |
+| `3` | workspace | Brush / eraser: left-drag paints the selected object, right-drag erases |
+| `4` | workspace | Cut tool: drag a line across a mask to cut it into separate objects |
+| `5` | workspace | Axis hint tool |
+| `Enter` | workspace | Confirm Mask: save the mask the clicks made; the object stays selected |
+| `Esc` | workspace | Refuse Mask: discard the mask the clicks made (not saved yet), else cancel a cut or axis hint, else clear the selection |
+| `J` | workspace | Merge the selected objects of one class into one, on every frame |
+| `Delete` | workspace | Delete the selected objects (Undo brings them back); a locked object only loses its mask on this frame |
 | `D` | workspace | Deactivate / activate the selected object on this frame (leaves it out of the export) |
 | `Shift+D` | workspace | Deactivate every object on this frame; when none is active, activate them all again |
 | `R` | workspace | Mark the current frame reviewed |
-| `Shift+Click` | canvas | With a point tool: add a separate visible part to the selected object's mask |
-| `Right-drag` | canvas | With the brush: erase instead of paint |
+| `Left click` | canvas | With the +/- tool: positive point on the selected object (this belongs to it) |
+| `Right click` | canvas | With the +/- tool, while clicking an object: negative point (this does not belong to it) |
+| `Right click on a mask` | canvas | Object menu: Split into parts (one object) or Merge (several of one class), then the classes -- picking one moves every selected object to it (with the select or cut tool, or the +/- tool when no object is being clicked) |
+| `Shift+Click` | canvas | With the select tool or in the object list: add an object to the selection |
+| `Right-drag` | canvas | With the brush / eraser: erase instead of paint |
 | `Ctrl+Wheel` | canvas | Zoom around the pointer |
 | `Shift+Wheel` | canvas | Change the brush / eraser radius |
-| `Enter` | text field | In the object name box: create the object. In a class name box: rename the class. In the description box: find in this frame |
-| `Esc` | text field | Cancel a class rename, class change or merge |
+| `Enter` | text field | In the new class box: add the class. In a class name box: rename the class. In the description box: find in this frame |
+| `Esc` | text field | Cancel a class rename or merge |
 | `Esc` | dialogs | Close the open dialog |
 <!-- shortcuts:end -->

@@ -10,6 +10,7 @@ as ``project.json``.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 import uuid
@@ -17,19 +18,29 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import numpy as np
+
 from vistlabel.annotations.errors import (
     ObjectExistsError,
     ObjectLockedError,
     ObjectNotFoundError,
     RevisionConflictError,
 )
-from vistlabel.annotations.frames_service import apply_frame_annotation
+from vistlabel.annotations.frames_service import (
+    apply_frame_annotation,
+    get_frame_annotation,
+    save_frame_annotation,
+)
+from vistlabel.annotations.mask_ops import union_masks
+from vistlabel.annotations.occlusion import compute_occlusion_state
 from vistlabel.domain.frames import FrameAnnotation, FrameObjectAnnotation
 from vistlabel.domain.labels import LabelDefinition
 from vistlabel.domain.objects import (
     AnnotationMode,
     DeletedObject,
     DeletedObjectFrame,
+    EditUndo,
+    EditUndoRecord,
     GeometryHint,
     ObjectRecord,
     ObjectsFile,
@@ -39,12 +50,19 @@ from vistlabel.persistence.paths import (
     annotated_frame_paths,
     deleted_object_path,
     deleted_objects_dir,
+    edit_undo_dir,
+    edit_undo_path,
     objects_json_path,
 )
+from vistlabel.persistence.rle import count_connected_components, decode_mask, encode_mask
 
 #: Kept deleted objects older than this are pruned on the next delete. Undo
 #: only reaches deletes made since the page was opened, so this is plenty.
 DELETED_OBJECT_RETENTION_SECONDS = 7 * 24 * 3600
+
+#: Kept undo records of merges and splits older than this are pruned on the
+#: next such edit; Undo only reaches edits made since the page was opened.
+EDIT_UNDO_RETENTION_SECONDS = 7 * 24 * 3600
 
 #: Object ids are generated here (``obj_<hex>``); anything else can't name a
 #: kept deleted object, and must not reach a file path.
@@ -462,3 +480,296 @@ def rename_class_objects(project_dir: Path, label_id: int, name: str) -> int:
             ],
         )
     return len(renamed)
+
+
+# -- merge objects / split a mask ----------------------------------------------
+
+
+class ObjectMergeError(ValueError):
+    """Objects that cannot be merged, or a mask that does not split."""
+
+
+class EditUndoNotFoundError(LookupError):
+    """No kept undo record by that id (already undone, or pruned)."""
+
+
+class EditUndoConflictError(ValueError):
+    """The objects an edit touched have changed since, so undoing it would
+    throw that later work away."""
+
+
+#: Undo ids are generated here (``edit_<hex>``); anything else can't name a
+#: kept record, and must not reach a file path.
+_UNDO_ID = re.compile(r"edit_[0-9a-f]{16}")
+
+
+def _parts_of(frame: FrameAnnotation, object_ids: set[str]) -> DeletedObjectFrame | None:
+    objects = [o for o in frame.objects if o.object_id in object_ids]
+    inactive = [o for o in frame.inactive_objects if o.object_id in object_ids]
+    if not (objects or inactive):
+        return None
+    return DeletedObjectFrame(
+        frame_index=frame.frame_index,
+        timestamp_seconds=frame.timestamp_seconds,
+        objects=objects,
+        inactive_objects=inactive,
+    )
+
+
+def _capture(project_dir: Path, object_ids: set[str]) -> list[DeletedObjectFrame]:
+    """These objects' masks and inactive masks, on every frame they are on."""
+    parts: list[DeletedObjectFrame] = []
+    for path in annotated_frame_paths(project_dir):
+        frame = load_model_migrated(path, FrameAnnotation, "frame_annotation")
+        part = _parts_of(frame, object_ids)
+        if part is not None:
+            parts.append(part)
+    return parts
+
+
+def _digest(part: DeletedObjectFrame) -> str:
+    """What identifies these masks: the object, its class, its pixels and
+    whether it is active. Not the bookkeeping (source, revision), so an
+    undone brush stroke that restores the same pixels still matches."""
+    entries = sorted(
+        [(True, o.object_id, o.label_id, o.visible_mask_rle) for o in part.objects]
+        + [(False, o.object_id, o.label_id, o.visible_mask_rle) for o in part.inactive_objects],
+        key=lambda entry: (entry[1], entry[0]),
+    )
+    return hashlib.sha256(repr(entries).encode("utf-8")).hexdigest()
+
+
+def _digests(project_dir: Path, object_ids: set[str]) -> dict[int, str]:
+    return {part.frame_index: _digest(part) for part in _capture(project_dir, object_ids)}
+
+
+def _keep_edit_undo(project_dir: Path, undo: EditUndo) -> None:
+    folder = edit_undo_dir(project_dir)
+    if folder.is_dir():
+        cutoff = time.time() - EDIT_UNDO_RETENTION_SECONDS
+        for path in folder.glob("*.json"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass  # housekeeping; the next edit tries again
+    save_model(edit_undo_path(project_dir, undo.undo_id), undo)
+
+
+def _new_undo_id() -> str:
+    return f"edit_{uuid.uuid4().hex[:16]}"
+
+
+def undo_edit(project_dir: Path, undo_id: str) -> int:
+    """Undo a merge or a split: the objects it involved get back the masks
+    they had on every frame, the objects it removed come back where they
+    were in the list, and the ones it created leave. Other objects on those
+    frames are not touched. Refused with :class:`EditUndoConflictError` if
+    any of the involved objects changed since the edit. Returns how many
+    frames changed."""
+    if not _UNDO_ID.fullmatch(undo_id):
+        raise EditUndoNotFoundError(undo_id)
+    path = edit_undo_path(project_dir, undo_id)
+    if not path.is_file():
+        raise EditUndoNotFoundError(undo_id)
+    undo = load_model(path, EditUndo)
+    involved = set(undo.object_ids)
+
+    objects_file = get_objects(project_dir)
+    existing = {o.object_id for o in objects_file.objects}
+    removed_ids = {item.record.object_id for item in undo.removed}
+    if removed_ids & existing or not (involved - removed_ids) <= existing:
+        raise EditUndoConflictError("the objects changed since -- this can't be undone any more")
+    if _digests(project_dir, involved) != undo.after:
+        raise EditUndoConflictError(
+            "the masks of these objects changed since -- this can't be undone any more"
+        )
+
+    before = {part.frame_index: part for part in undo.before}
+    timestamps = {part.frame_index: part.timestamp_seconds for part in undo.before}
+    for path_ in annotated_frame_paths(project_dir):
+        frame = load_model_migrated(path_, FrameAnnotation, "frame_annotation")
+        if _references(frame, involved):
+            timestamps.setdefault(frame.frame_index, frame.timestamp_seconds)
+
+    def restore(part: DeletedObjectFrame | None) -> Callable[[FrameAnnotation], FrameAnnotation]:
+        def mutate(current: FrameAnnotation) -> FrameAnnotation:
+            stripped = _strip_objects(current, involved)
+            if part is None:
+                return stripped
+            return stripped.model_copy(
+                update={
+                    "objects": [*stripped.objects, *part.objects],
+                    "inactive_objects": [*stripped.inactive_objects, *part.inactive_objects],
+                }
+            )
+
+        return mutate
+
+    for frame_index, timestamp_seconds in sorted(timestamps.items()):
+        apply_frame_annotation(
+            project_dir, frame_index, timestamp_seconds, restore(before.get(frame_index))
+        )
+
+    created = set(undo.created_object_ids)
+    objects = [o for o in objects_file.objects if o.object_id not in created]
+    for item in sorted(undo.removed, key=lambda entry: entry.position):
+        objects.insert(min(item.position, len(objects)), item.record)
+    _save_objects(project_dir, objects_file, objects)
+    path.unlink(missing_ok=True)
+    return len(timestamps)
+
+
+def mask_entry(
+    object_id: str,
+    label_id: int,
+    mask: np.ndarray,
+    source: str,
+    *,
+    template: FrameObjectAnnotation | None = None,
+) -> FrameObjectAnnotation:
+    """A frame entry for an edited mask: topology-derived fields recomputed,
+    marked manually modified (like a brush stroke)."""
+    component_count = count_connected_components(mask)
+    changes: dict[str, object] = {
+        "object_id": object_id,
+        "label_id": label_id,
+        "visible_mask_rle": encode_mask(mask),
+        "connected_component_count": component_count,
+        "occlusion_state": compute_occlusion_state(component_count),
+        "source": source,
+        "manually_modified": True,
+        "review_reasons": [],
+    }
+    if template is not None:
+        return template.model_copy(update=changes)
+    return FrameObjectAnnotation.model_validate(changes)
+
+
+def _merge_frame(
+    frame: FrameAnnotation, target_id: str, label_id: int, source_ids: set[str]
+) -> FrameAnnotation:
+    merging = {target_id, *source_ids}
+    involved = [o for o in frame.objects if o.object_id in merging]
+    objects = [o for o in frame.objects if o.object_id not in merging]
+    if involved:
+        merged = union_masks([decode_mask(o.visible_mask_rle) for o in involved])
+        template = next((o for o in involved if o.object_id == target_id), involved[0])
+        objects.append(mask_entry(target_id, label_id, merged, "manual_merge", template=template))
+    inactive = [
+        o
+        for o in frame.inactive_objects
+        if o.object_id not in source_ids and not (involved and o.object_id == target_id)
+    ]
+    return frame.model_copy(update={"objects": objects, "inactive_objects": inactive})
+
+
+def merge_objects(
+    project_dir: Path, object_ids: Sequence[str], expected_revision: int
+) -> tuple[ObjectRecord, int, str]:
+    """Merge objects of one class into the first: on every frame their masks
+    become one mask of the first object, and the others leave the project.
+    Returns ``(the merged object, frames changed, undo id)`` -- see
+    :func:`undo_edit`. Frames go first, as in
+    :func:`delete_object`: repeating an interrupted merge finishes it."""
+    ids = list(dict.fromkeys(object_ids))
+    if len(ids) < 2:
+        raise ObjectMergeError("select at least two objects to merge")
+    objects_file = get_objects(project_dir)
+    if objects_file.revision != expected_revision:
+        raise RevisionConflictError("objects.json", expected_revision, objects_file.revision)
+    by_id = {o.object_id: o for o in objects_file.objects}
+    for object_id in ids:
+        if object_id not in by_id:
+            raise ObjectNotFoundError(object_id)
+    target = by_id[ids[0]]
+    if any(by_id[object_id].label_id != target.label_id for object_id in ids[1:]):
+        raise ObjectMergeError("only objects of the same class can be merged")
+    source_ids = set(ids[1:])
+    before = _capture(project_dir, set(ids))
+
+    frames_changed = 0
+    for path in annotated_frame_paths(project_dir):
+        frame = load_model_migrated(path, FrameAnnotation, "frame_annotation")
+        if not _references(frame, source_ids):
+            continue
+        apply_frame_annotation(
+            project_dir,
+            frame.frame_index,
+            frame.timestamp_seconds,
+            lambda current: _merge_frame(current, target.object_id, target.label_id, source_ids),
+        )
+        frames_changed += 1
+    _save_objects(
+        project_dir,
+        objects_file,
+        [o for o in objects_file.objects if o.object_id not in source_ids],
+    )
+    undo = EditUndo(
+        undo_id=_new_undo_id(),
+        kind="merge",
+        object_ids=list(ids),
+        removed=[
+            EditUndoRecord(position=position, record=record)
+            for position, record in enumerate(objects_file.objects)
+            if record.object_id in source_ids
+        ],
+        before=before,
+        after=_digests(project_dir, set(ids)),
+    )
+    _keep_edit_undo(project_dir, undo)
+    return target, frames_changed, undo.undo_id
+
+
+def split_frame_object(
+    project_dir: Path,
+    frame_index: int,
+    timestamp_seconds: float,
+    expected_frame_revision: int,
+    object_id: str,
+    parts: Callable[[np.ndarray], list[np.ndarray]],
+) -> tuple[FrameAnnotation, list[ObjectRecord], str]:
+    """Split one object's mask on one frame: the largest part stays with the
+    object, every other part becomes a new object of the same class (on this
+    frame only). ``parts`` turns the mask into its parts, largest first.
+    Returns ``(the frame, the new objects, undo id)`` -- see :func:`undo_edit`.
+    Raises :class:`ObjectMergeError` when the mask does not fall apart."""
+    current = get_frame_annotation(project_dir, frame_index, timestamp_seconds)
+    if current.revision != expected_frame_revision:
+        raise RevisionConflictError(
+            f"frame {frame_index}", expected_frame_revision, current.revision
+        )
+    entry = next((o for o in current.objects if o.object_id == object_id), None)
+    record = next((o for o in get_objects(project_dir).objects if o.object_id == object_id), None)
+    if entry is None or record is None:
+        raise ObjectNotFoundError(object_id)
+    pieces = parts(decode_mask(entry.visible_mask_rle))
+    if len(pieces) < 2:
+        raise ObjectMergeError("the mask did not fall apart -- draw the cut across the whole mask")
+    before = _capture(project_dir, {object_id})
+
+    created = [create_object(project_dir, record.label_id, record.label_name) for _ in pieces[1:]]
+
+    def _mutate(frame: FrameAnnotation) -> FrameAnnotation:
+        objects = [o for o in frame.objects if o.object_id != object_id]
+        objects.append(
+            mask_entry(object_id, entry.label_id, pieces[0], "manual_split", template=entry)
+        )
+        for new_record, piece in zip(created, pieces[1:], strict=True):
+            objects.append(mask_entry(new_record.object_id, entry.label_id, piece, "manual_split"))
+        return frame.model_copy(update={"objects": objects})
+
+    updated = save_frame_annotation(
+        project_dir, frame_index, timestamp_seconds, expected_frame_revision, _mutate
+    )
+    involved = {object_id, *(record.object_id for record in created)}
+    undo = EditUndo(
+        undo_id=_new_undo_id(),
+        kind="split",
+        object_ids=sorted(involved),
+        created_object_ids=[record.object_id for record in created],
+        before=before,
+        after=_digests(project_dir, involved),
+    )
+    _keep_edit_undo(project_dir, undo)
+    return updated, created, undo.undo_id

@@ -62,11 +62,11 @@ VISTLabel is a single-process Python web application. A FastAPI server, started 
 | `settings.py` | `AppSettings` (pydantic-settings): YAML file + `VISTLABEL_<SECTION>__<KEY>` environment overrides; rejects the removed `auth` section and the renamed `models.sam31` key. |
 | `logging_config.py` | JSON log formatter (stdlib only). |
 | `auth/` | `account.py` single account (Argon2id hash); `passwords.py` hashing and strength rules; `sessions.py` server-side sessions and `LoginRateLimiter`; `middleware.py` `AuthMiddleware` (session + CSRF/same-origin). |
-| `api/` | Routers: `auth`, `pages`, `projects`, `dataset_imports`, `project_archives`, `frame_annotations`, `objects`, `segmentation`, `propagation`, `review_queue`, `auto_preannotate`, `exports`, `health`, `help`; `deps.py` shared lookups. |
+| `api/` | Routers: `auth`, `pages`, `projects`, `media_imports`, `dataset_imports`, `project_archives`, `frame_annotations`, `objects`, `segmentation`, `propagation`, `review_queue`, `auto_preannotate`, `exports`, `health`, `help`; `deps.py` shared lookups. |
 | `domain/` | Pydantic schemas: `project.py`, `labels.py`, `objects.py`, `frames.py`, `tracking.py`, `jobs.py`, `exports.py`. |
 | `projects/` | `store.py` `ProjectStore` (create/list/get/update/delete, labels, recovery, lock factory); `archive.py` whole-project ZIP export (streamed) and checked import; `ids.py` ULID project ids; `sanitize.py` display-name sanitising; `errors.py`. |
-| `video/` | `ffmpeg.py` binary discovery; `validation.py` ffprobe checks; `upload.py` streaming upload, transcode planning, finalise; `frames.py` frame index, frame/thumbnail decode and cache. |
-| `annotations/` | `frames_service.py` per-frame load/save; `objects_service.py` objects and class operations incl. delete/restore; `occlusion.py` occlusion state and review reasons; `png_mask.py` browser PNG ↔ boolean mask; `errors.py`. |
+| `video/` | `ffmpeg.py` binary discovery; `validation.py` ffprobe checks; `upload.py` streaming upload, transcode planning, finalise; `frames.py` frame index, frame/thumbnail decode and cache; `compose.py` stitches any mix of videos and images into one project video, or appends them to it. |
+| `annotations/` | `frames_service.py` per-frame load/save; `objects_service.py` objects and class operations incl. delete/restore, object merge, mask split/cut and their undo; `mask_ops.py` mask union, connected parts and cutting along a polyline; `occlusion.py` occlusion state and review reasons; `png_mask.py` browser PNG ↔ boolean mask; `errors.py`. |
 | `segmentation/` | `base.py` protocol and data classes; `registry.py`; `sessions.py` LRU session cache; `fake.py`, `sam21.py`, `sam3.py`, `yolo_sam.py` backends; `yolo_detector.py`, `yolo_class_mapping.py`; `_stub.py` unavailable-backend mix-in; `checkpoints.py` cached SHA-256 of checkpoints; `torch_utils.py` lazy device/dtype helpers and chunked preprocessing. |
 | `tracking/` | `manifests.py` create/update/list/recover `TrackingRunManifest`s. |
 | `jobs/` | `manager.py` `JobManager`, `JobContext`, `JobCancelled`, `JobPaused`. |
@@ -105,9 +105,10 @@ All persistent documents are Pydantic models serialised as JSON (`model_dump_jso
 
 ### 4.3 Classes and objects
 
-- `labels.json` (`LabelsFile`): ordered list of `LabelDefinition(label_id, name, color)`; ids and names unique. `label_id` is allocated on first use and is the stable reference stored in objects and frames; the list **order** defines the exported class number.
+- `labels.json` (`LabelsFile`): ordered list of `LabelDefinition(label_id, name, color)`; ids and names unique. The classes are set when the project is created (`import-media` `classes`) or added in the workspace; a class stays when no object uses it. `label_id` is allocated when the class is added and is the stable reference stored in objects and frames; the list **order** defines the exported class number.
 - `annotations/objects.json` (`ObjectsFile`, with `revision`): `ObjectRecord(object_id, label_id, label_name, annotation_mode="modal_visible", supports_multiple_components, occlusion_state, component_tracklets, geometry_hint, active, locked)`.
 - `annotations/deleted_objects/<object_id>.json` (`DeletedObject`): snapshot for undo of a delete – the record, its class and class position, and per frame the removed masks and inactive masks. Files older than 7 days are pruned on the next delete.
+- `annotations/undo/<undo_id>.json` (`EditUndo`, `undo_id` = `edit_` + 16 hex digits): undo record of an object merge or a mask split/cut – `kind`, the objects involved and their masks on every frame before the edit, the records the edit removed with their list positions, the ids it created, and per touched frame a SHA-256 digest of those objects' state after the edit. `undo_edit` restores the before-state only while every digest still matches (otherwise HTTP 409) and deletes the record. Records older than 7 days are pruned on the next edit.
 
 ### 4.4 Frame annotations and masks
 
@@ -156,9 +157,9 @@ workspace.root/
    ├─ .tmp-<uuid>/                       # creation staging (removed at start-up)
    └─ prj_<ULID>/
       ├─ project.json   labels.json
-      ├─ source/video.mp4                # (.mp4.part while uploading)
+      ├─ source/video.mp4                # (.mp4.part while uploading; uploads/ while combining files)
       ├─ cache/frame_timestamps.json, frames/, thumbnails/, model_sessions/
-      ├─ annotations/objects.json, deleted_objects/, frames/<shard>/<frame>.json
+      ├─ annotations/objects.json, deleted_objects/, undo/, frames/<shard>/<frame>.json
       ├─ prompts/frames/                 # created, not used in 1.0.0
       ├─ tracking/runs/, tracking/checkpoints/ (created, not used in 1.0.0)
       ├─ jobs/  locks/  logs/events.jsonl
@@ -171,7 +172,7 @@ workspace.root/
 
 **Atomic writes** (`persistence/atomic.py`, [excerpt 4](programmer-documentation.md#excerpt-4--atomic-json-write)): serialise to a temporary file created with `tempfile.mkstemp` in the destination directory, `flush`, `fsync` (optional), then `os.replace` onto the destination. On any exception the temporary file is deleted and the previous file stays intact. On Windows, `os.replace` and reads can fail transiently with `PermissionError` while another thread replaces the same file; both are retried up to 5 times with 10 ms pauses.
 
-**Upload finalisation** writes to `source/video.mp4.part`, transcodes to `video.transcoded.mp4` if needed, then renames to `source/video.mp4`.
+**Upload finalisation** writes to `source/video.mp4.part`, transcodes to `video.transcoded.mp4` if needed, then renames to `source/video.mp4`. **Combining videos and images** (`import-media` with several files, and `…/media`) streams the uploads to `source/uploads/`, decodes them in order with PyAV/Pillow, fits every frame onto the canvas (`video/compose.py`) and encodes one H.264 video (CRF 12, 4:4:4, GOP 30) to `video.mp4.part`; appending re-encodes the existing frames first, so existing frame indices stay valid, and drops the cached frame JPEGs and thumbnails. The staging directory is removed afterwards.
 
 **Schema migrations** (`persistence/migrations.py`): `CURRENT_SCHEMA_VERSIONS` lists the document kinds (`project`, `labels`, `objects`, `frame_annotation`, `job`, `export_manifest`, `validation_report`), all at version 1. `load_model_migrated()` passes the raw JSON through `migrate(kind, data)`, which refuses a newer `schema_version` than supported and otherwise applies registered step functions `n → n+1` until current. No migration is registered in 1.0.0; fields added during development are additive with defaults (e.g. `review_reasons`, `excluded`, `inactive_objects` with the alias `hidden_objects`) so older files load without a migration.
 
@@ -204,6 +205,8 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/v1/projects` | Create project + upload MP4 (`multipart/form-data`: `project_name`, `video_file`, optional `max_width`, `max_height`, `target_fps`, `keep_every_nth`) → 201 `ProjectState` |
+| POST | `/api/v1/projects/import-media` | Create project from videos and/or images (`project_name`, `files` (repeated, in playback order), optional `classes` = JSON `[{name, color}]`, `max_width`, `max_height`, `target_fps` (single video only), `keep_every_nth`, `image_frame_rate`) → 201 `{project, report}` |
+| POST | `/api/v1/projects/{p}/media` | Append videos and/or images after the last frame (`files`, optional `keep_every_nth`); 409 while a job of the project is pending or running → `{project, report}` |
 | POST | `/api/v1/projects/import-dataset` | Create project from COCO/YOLO ZIP (`project_name`, `dataset_file`, `dataset_format` = auto/coco/yolo, `frame_rate`, `keep_every_nth`) → 201 with import report |
 | POST | `/api/v1/projects/import-project` | Create project from a project archive (`project_file`, optional `project_name`; empty keeps the archived name) → 201 `{project, report}` ([section 9.1](#91-project-archive)) |
 | GET | `/api/v1/projects/{p}/archive` | Whole project as `<name>.vistlabel.zip`, streamed ([section 9.1](#91-project-archive)) |
@@ -230,9 +233,12 @@ All endpoints except those marked *public* require a session cookie. All state-c
 | PATCH | `/api/v1/projects/{p}/objects/{o}` | Relabel, (de)activate, lock, geometry hint (with `expected_revision`) |
 | DELETE | `/api/v1/projects/{p}/objects/{o}` | Delete object and its masks (snapshot kept for undo) → 204 |
 | POST | `/api/v1/projects/{p}/objects/restore` | Undo deletes (`object_ids`) |
-| PATCH | `/api/v1/projects/{p}/labels/{label_id}` | Rename class |
+| PATCH | `/api/v1/projects/{p}/labels/{label_id}` | Rename class (`name`) and/or set its color (`color`) |
 | POST | `/api/v1/projects/{p}/labels/{label_id}/merge` | Merge class into `into_label_id` |
 | DELETE | `/api/v1/projects/{p}/labels/{label_id}` | Delete class with all objects (refused if one is locked) |
+| POST | `/api/v1/projects/{p}/objects/merge` | Merge `object_ids` (one class) into the first, on every frame (`expected_revision`) → merged object, `frame_count`, `undo_id` |
+| POST | `/api/v1/projects/{p}/frames/{i}/objects/{o}/split` | Split the mask on this frame into its parts (`mode: components`, the default) or cut it along `line` with `thickness` (`mode: cut`); `expected_revision` of the frame → frame, `new_objects`, `undo_id`; 422 if it does not fall apart |
+| POST | `/api/v1/projects/{p}/edits/{undo_id}/undo` | Undo a merge, split or cut → `frame_count`; 404 unknown or already undone, 409 the objects changed since |
 
 ### 6.4 Segmentation, propagation, jobs and exports
 
@@ -469,6 +475,8 @@ An import never replaces a project. The report says whether the project the arch
 | **COCO RLE as the canonical mask** | Lossless, keeps holes and disconnected parts, byte-compatible with COCO tooling; YOLO polygons are lossy and therefore only an export derivative. |
 | **PNG for browser ↔ server masks** | Simple and lossless for the canvas; the server converts and validates before persistence. |
 | **One object, many visible parts** | Occlusion splits real objects; treating the parts as one instance keeps identity, while the YOLO limitation is handled explicitly by export policies. |
+| **Mixed media stitched into one video** | Frame access, the model backends, propagation, exports and project archives all read one `source/video.mp4`; combining videos and images into it at upload keeps that model unchanged. Appending after the last frame keeps every existing frame index, mask and split valid. |
+| **Undo records with digests** | Merges and splits touch many frames on the server; the undo record keeps the before-state on disk, and a digest of the after-state makes sure an undo never overwrites work done since (e.g. a propagation). |
 | **Chunked propagation with manifest checkpoints** | Long videos must survive cancel, pause and crashes without losing committed work; a chunk is the unit of redo. Shared boundary frames satisfy the "seeded start frame" contract of SAM video predictors. |
 | **Never auto-resume interrupted runs** | After a crash the operator decides; silent resumption could overwrite work done in between. |
 | **Manual edits win over propagation** | Human corrections are the most valuable data; overwriting requires an explicit opt-in. |

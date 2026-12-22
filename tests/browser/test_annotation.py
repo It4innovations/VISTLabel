@@ -1,9 +1,9 @@
 ﻿# Copyright (c) 2026 IT4Innovations, VSB-Technical University of Ostrava
 # SPDX-License-Identifier: MIT
 
-"""Browser-driven annotation workspace: point prompting,
-accepting a candidate mask, brush editing, undo, and object management
-through a real page -- not just the HTTP API.
+"""Browser-driven annotation workspace: click-to-mask (saved at once),
+brush editing, undo, and object management through a real page -- not just
+the HTTP API.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, Response, expect
 
+from tests.browser.workspace_helpers import add_class, add_object, mask_object
 from tests.conftest import create_project_via_requests
 from vistlabel.video.ffmpeg import FfmpegBinaries
 
@@ -38,6 +39,26 @@ def test_backend_selector_disables_unavailable_backends_with_a_reason(
     assert sam21_option.get_attribute("title")  # exact reason, not just "disabled"
 
 
+def test_header_buttons_run_from_add_data_to_the_theme(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    project_id = create_project_via_requests(live_server_url, "header order test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    ids = page.locator("header.lv-job-header > .lv-icon-button").evaluate_all(
+        "elements => elements.map((element) => element.id)"
+    )
+    assert ids == [
+        "open-add-media-button",
+        "open-export-button",
+        "open-tracking-runs-button",
+        "open-auto-preannotate-button",
+        "open-help-link",
+        "logout-button",
+        "theme-toggle",
+    ]
+
+
 def test_point_tools_enabled_for_sam3_tracker(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
@@ -55,12 +76,10 @@ def test_point_tools_enabled_for_sam3_tracker(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
 
-    positive = page.locator('[data-tool="point_positive"]')
-    expect(positive).to_be_enabled()
-    expect(page.locator('[data-tool="point_negative"]')).to_be_enabled()
+    expect(page.locator('[data-tool="segment"]')).to_be_enabled()
 
 
-def test_point_prompt_accept_and_persist_across_reload(
+def test_click_masks_at_once_and_persists_across_reload(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
     project_id = create_project_via_requests(live_server_url, "browser annotation test")
@@ -68,18 +87,28 @@ def test_point_prompt_accept_and_persist_across_reload(
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
 
-    # Object names are free text -- the project ontology starts empty and
-    # grows as names are used, so one must be typed before creating.
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    # Nothing selected: a click makes nothing, it says how to.
+    canvas = page.locator("#frame-canvas")
+    canvas.click(position={"x": 20, "y": 20})
+    expect(page.locator("#status-line")).to_contain_text("press Add next to a class")
+    expect(page.locator("#object-list li")).to_have_count(0)
+
+    # Add next to a class: a new object, selected; the click masks it, and
+    # Confirm Mask (Enter) saves that mask -- not before.
+    add_class(page, "pipette")
+    add_object(page, "pipette")
+    expect(page.locator("#object-list li.selected")).to_have_count(1)
+    canvas.click(position={"x": 20, "y": 20})
+    expect(page.locator("#status-line")).to_contain_text("not saved yet", timeout=10_000)
+    frame_url = f"{live_server_url}/api/v1/projects/{project_id}/frames/0/annotations"
+    assert httpx.get(frame_url).json()["objects"] == []
+    page.click("#confirm-mask-button")
+    expect(page.locator("#status-line")).to_contain_text("Saved pipette", timeout=10_000)
+    expect(page.locator("#object-list li.selected")).to_contain_text("pipette")
+    assert len(httpx.get(frame_url).json()["objects"]) == 1
     expect(page.locator("#object-list li")).to_have_count(1)
 
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
-
-    # Reload the whole page -- the previously accepted mask must redraw
+    # Reload the whole page -- the previously saved mask must redraw
     # from the server (reopening a project restores its current masks), not
     # just remain visible because it was never cleared client-side.
     page.reload()
@@ -93,11 +122,13 @@ def test_brush_edit_autosaves_and_undo_reverts(
     project_id = create_project_via_requests(live_server_url, "browser brush test")
 
     page.goto(f"{live_server_url}/projects/{project_id}")
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    add_class(page, "pipette")
 
+    # Add keeps the brush when it is the tool: the stroke paints the new object.
     page.click('[data-tool="brush"]')
+    add_object(page)
+    expect(page.locator(".tool-button.active")).to_have_attribute("data-tool", "brush")
     canvas = page.locator("#frame-canvas")
     box = canvas.bounding_box()
     assert box is not None
@@ -108,6 +139,8 @@ def test_brush_edit_autosaves_and_undo_reverts(
     page.mouse.move(start_x + 10, start_y + 10)
     page.mouse.up()
     expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
+    expect(page.locator("#object-list li")).to_have_count(1)
+    expect(page.locator("#object-list li")).to_contain_text("pipette")
     expect(page.locator("#undo-button")).to_be_enabled()
 
     page.click("#undo-button")
@@ -121,11 +154,10 @@ def test_right_drag_with_the_brush_erases(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
+    add_class(page, "pipette")
 
     page.click('[data-tool="brush"]')
+    add_object(page)
     box = page.locator("#frame-canvas").bounding_box()
     assert box is not None
     x, y = box["x"] + 15, box["y"] + 15
@@ -244,29 +276,24 @@ def test_ctrl_wheel_zooms_around_the_pointer_and_every_edge_stays_reachable(
     assert after == pytest.approx(before, abs=0.01)
 
 
-def test_number_row_keys_pick_the_rail_tools(
+def test_number_keys_pick_the_tools(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
     project_id = create_project_via_requests(live_server_url, "browser tool keys test")
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    expect(page.locator(".tool-button")).to_have_count(5)
     active = page.locator(".tool-button.active")
-    tools = ("point_positive", "point_negative", "brush", "eraser", "axis_hint")
-    # Physical keys 1-5 (typed with or without Shift)...
-    for digit, tool in reversed(list(enumerate(tools, start=1))):
-        page.keyboard.press(f"Digit{digit}")
+    expect(active).to_have_attribute("data-tool", "segment")
+    # Physical keys, so they work on a Czech layout too (+ ě š č ř).
+    for key, tool in (
+        ("Digit1", "select"), ("Digit3", "brush"), ("Digit4", "cut"),
+        ("Digit5", "axis_hint"), ("Digit2", "segment"),
+    ):
+        page.keyboard.press(key)
         expect(active).to_have_attribute("data-tool", tool)
-    # ...and, failing that, the characters a Czech layout types on them
-    # (dispatched directly: Playwright's US layout can't type them).
-    for key, tool in zip(("+", "\u011b", "\u0161", "\u010d", "\u0159"), tools, strict=True):
-        page.keyboard.press("Digit3" if tool != "brush" else "Digit1")  # move off it first
-        page.evaluate(
-            "key => document.body.dispatchEvent("
-            "new KeyboardEvent('keydown', {key, bubbles: true}))",
-            key,
-        )
-        expect(active).to_have_attribute("data-tool", tool)
+        expect(active.locator(".tool-key")).to_have_text(key[-1])
 
 
 def test_brush_cursor_is_a_ring_of_the_brush_radius(
@@ -283,7 +310,7 @@ def test_brush_cursor_is_a_ring_of_the_brush_radius(
     centre_x, centre_y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
     page.mouse.move(centre_x, centre_y)
-    expect(ring).to_be_hidden()  # point tool: the crosshair stays
+    expect(ring).to_be_hidden()  # segment tool: the crosshair stays
 
     page.keyboard.press("Digit3")
     page.mouse.move(centre_x + 1, centre_y)
@@ -307,8 +334,6 @@ def test_brush_cursor_is_a_ring_of_the_brush_radius(
     page.mouse.move(box["x"] + 100, box["y"] + 100)
     assert ring_box()["width"] == pytest.approx(120, abs=1.5)
 
-    page.keyboard.press("Digit4")
-    expect(ring).to_have_class("eraser")
     page.mouse.move(box["x"] - 50, box["y"] - 50)
     expect(ring).to_be_hidden()
 
@@ -320,13 +345,13 @@ def test_click_points_stay_the_same_size_on_screen_when_zooming(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
-    expect(page.locator("#object-list li")).to_have_count(1)
+    add_class(page, "pipette")
+    add_object(page)
     canvas = page.locator("#frame-canvas")
+    # Left click: positive point; right click: negative point.
     canvas.click(position={"x": 20, "y": 20})
-    page.click('[data-tool="point_negative"]')
-    canvas.click(position={"x": 40, "y": 40})
+    expect(page.locator("#status-line")).to_contain_text("not saved yet", timeout=10_000)
+    canvas.click(position={"x": 40, "y": 40}, button="right")
     points = page.locator("#point-layer .prompt-point")
     expect(points).to_have_count(2)
     expect(page.locator("#point-layer .prompt-point.negative")).to_have_count(1)
@@ -350,6 +375,32 @@ def test_click_points_stay_the_same_size_on_screen_when_zooming(
     assert first_y - canvas_box["y"] == pytest.approx(60, abs=1.5)
 
 
+def test_selection_outline_is_redrawn_for_the_new_zoom(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """The dashed outline is drawn in frame pixels sized for the zoom; after
+    zooming it must look as if it had been drawn at the new zoom."""
+    project_id = create_project_via_requests(live_server_url, "outline zoom test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    add_class(page, "pipette")
+    zoom = page.locator("#zoom-slider")
+    zoom.fill("50")
+    mask_object(page)  # stays selected: outlined at 50 %
+    pixels = (
+        "() => Array.from(document.getElementById('frame-canvas').getContext('2d')"
+        ".getImageData(0, 0, 64, 64).data)"
+    )
+    at_50 = page.evaluate(pixels)
+
+    zoom.fill("300")
+    zoomed = page.evaluate(pixels)
+    assert zoomed != at_50
+    # Selecting it again draws everything afresh at 300 %: the same picture.
+    page.locator("#object-list li span:not(.object-swatch)").first.click()
+    assert page.evaluate(pixels) == zoomed
+
+
 def test_object_list_shows_only_objects_on_the_current_frame(
     page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
 ) -> None:
@@ -359,17 +410,14 @@ def test_object_list_shows_only_objects_on_the_current_frame(
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     items = page.locator("#object-list li")
     for count, (name, x) in enumerate((("pipette", 20), ("glove", 50)), start=1):
-        page.fill("#new-object-label", name)
-        page.click("#add-object-button")
-        # A new object with no mask yet stays listed while the next is made.
+        add_class(page, name)
+        mask_object(page, x, x)
         expect(items).to_have_count(count)
-        page.locator("#frame-canvas").click(position={"x": x, "y": x})
-        expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-        page.click("#accept-candidate-button")
-        expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
 
     toggle = page.locator("#toggle-offframe-objects")
     expect(toggle).to_be_hidden()
+    items.locator("span", has_text="glove").click()
+    expect(page.locator("#object-list li.selected")).to_contain_text("glove")
 
     # Frame 1 has no masks: only the selected object (glove) is listed, so a
     # mask for it can still be drawn here.
@@ -436,14 +484,9 @@ def test_object_relabel_and_delete(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    add_class(page, "pipette")
+    mask_object(page)
     expect(page.locator("#object-list li")).to_have_count(1)
-
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
 
     # Deactivated on this frame: its mask moves to inactive_objects.
     page.get_by_role("button", name="Deactivate", exact=True).click()
@@ -473,14 +516,10 @@ def test_undo_brings_back_a_deleted_object_and_redo_deletes_it_again(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    add_class(page, "pipette")
+    mask_object(page)
     items = page.locator("#object-list li")
     expect(items).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
     mask = httpx.get(frame_url, timeout=10).json()["objects"][0]["visible_mask_rle"]
 
     page.once("dialog", lambda dialog: dialog.accept())
@@ -510,7 +549,6 @@ def test_undo_brings_back_a_deleted_object_and_redo_deletes_it_again(
     expect(items).to_have_count(1, timeout=10_000)
 
     # A whole class too.
-    page.click("#class-section summary")
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#class-list button.class-delete").click()
     expect(items).to_have_count(0, timeout=10_000)
@@ -526,14 +564,10 @@ def test_locked_object_cannot_be_deleted(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "pipette")
-    page.click("#add-object-button")
+    add_class(page, "pipette")
+    mask_object(page)
     item = page.locator("#object-list li")
     expect(item).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
 
     delete = item.get_by_role("button", name="Delete", exact=True)
     class_delete = page.locator("#class-list button.class-delete")
@@ -566,33 +600,64 @@ def test_class_button_changes_the_object_class_on_every_frame(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    page.fill("#new-object-label", "Tube 15ml")
-    page.click("#add-object-button")
+    add_class(page, "Tube 15ml")
+    mask_object(page)
+    add_class(page, "Tube 50ml")
     expect(page.locator("#object-list li")).to_have_count(1)
-    page.locator("#frame-canvas").click(position={"x": 20, "y": 20})
-    expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-    page.click("#accept-candidate-button")
-    expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
 
+    # "Class" lists the project's classes; Escape leaves it as it was.
     item = page.locator("#object-list li")
-    # Escape leaves the class as it was.
+    menu = page.locator("#class-menu")
     item.locator(".object-class").click()
-    page.locator(".object-class-input").fill("nope")
-    page.locator(".object-class-input").press("Escape")
+    expect(menu.get_by_role("menuitemradio")).to_have_count(2)
+    expect(menu.get_by_role("menuitemradio", name="Tube 15ml")).to_have_attribute(
+        "aria-checked", "true"
+    )
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
     expect(item).to_contain_text("Tube 15ml")
 
     item.locator(".object-class").click()
-    page.locator(".object-class-input").fill("Tube 50ml")
-    page.locator(".object-class-input").press("Enter")
+    menu.get_by_role("menuitemradio", name="Tube 50ml").click()
     expect(page.locator("#status-line")).to_contain_text("is now Tube 50ml", timeout=10_000)
     expect(item).to_contain_text("Tube 50ml")
 
+    # The old class stays in the list (classes outlive their objects).
     labels = httpx.get(f"{live_server_url}/api/v1/projects/{project_id}/labels").json()
-    assert [label["name"] for label in labels["labels"]] == ["Tube 50ml"]
+    assert [label["name"] for label in labels["labels"]] == ["Tube 15ml", "Tube 50ml"]
     frame = httpx.get(
         f"{live_server_url}/api/v1/projects/{project_id}/frames/0/annotations", timeout=10
     ).json()
-    assert [o["label_id"] for o in frame["objects"]] == [labels["labels"][0]["label_id"]]
+    assert [o["label_id"] for o in frame["objects"]] == [labels["labels"][1]["label_id"]]
+
+
+def test_class_menu_opens_under_the_class_button_it_came_from(
+    page: Page, live_server_url: str, ffmpeg_binaries: FfmpegBinaries
+) -> None:
+    """Clicking "Class" selects that object, which redraws the list; the
+    menu must still open at that object's button, not in a corner."""
+    project_id = create_project_via_requests(live_server_url, "class menu place test")
+    page.goto(f"{live_server_url}/projects/{project_id}")
+    expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
+    add_class(page, "pipette")
+    mask_object(page, 15, 15)
+    mask_object(page, 45, 45)
+    items = page.locator("#object-list li")
+    expect(items).to_have_count(2)
+    menu = page.locator("#class-menu")
+
+    # The first selected, then "Class" of the second; then of the first again.
+    items.nth(0).locator("span:not(.object-swatch)").first.click()
+    for index in (1, 1, 0):
+        items.nth(index).locator(".object-class").click()
+        expect(menu).to_be_visible()
+        button = items.nth(index).locator(".object-class").bounding_box()
+        placed = menu.bounding_box()
+        assert button is not None and placed is not None
+        assert placed["y"] == pytest.approx(button["y"] + button["height"] + 2, abs=3)
+        assert placed["x"] == pytest.approx(button["x"], abs=3)
+        page.keyboard.press("Escape")
+        expect(menu).to_have_count(0)
 
 
 def test_class_order_arrows_renumber_the_export_classes(
@@ -602,17 +667,15 @@ def test_class_order_arrows_renumber_the_export_classes(
 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
-    expect(page.locator("#class-section")).to_be_hidden()
+    expect(page.locator("#class-list li")).to_have_count(0)
 
-    for count, name in enumerate(("QR code on white sticker", "hand"), start=1):
-        page.fill("#new-object-label", name)
-        page.click("#add-object-button")
-        expect(page.locator("#object-list li")).to_have_count(count)
+    for name in ("QR code on white sticker", "hand"):
+        add_class(page, name)
 
-    page.click("#class-section summary")
-    rows = page.locator("#class-list li")
     _expect_classes(page, "QR code on white sticker", "hand")
-    expect(rows.nth(0).get_by_role("button").first).to_be_disabled()
+    expect(
+        page.get_by_role("button", name="Move up (lower class number): QR code on white sticker")
+    ).to_be_disabled()
 
     page.get_by_role("button", name="Move up (lower class number): hand").click()
     _expect_classes(page, "hand", "QR code on white sticker")
@@ -624,15 +687,13 @@ def test_class_order_arrows_renumber_the_export_classes(
         ("QR code on white sticker", 0),
     ]
 
-    # Deleting the last "hand" object takes the class with it.
-    page.once("dialog", lambda dialog: dialog.accept())
-    page.locator("#object-list li", has_text="hand").locator(".object-delete").click()
-    expect(page.locator("#object-list li")).to_have_count(1)
-    _expect_classes(page, "QR code on white sticker")
+    # Each class keeps the color it was given.
+    colors = [label["color"] for label in labels["labels"]]
+    assert all(re.fullmatch(r"#[0-9a-f]{6}", color) for color in colors)
 
 
 def _expect_classes(page: Page, *names: str) -> None:
-    """The Class order list shows these names, numbered 0, 1, ... in order."""
+    """The class list shows these names, numbered 0, 1, ... in order."""
     rows = page.locator("#class-list li")
     expect(rows).to_have_count(len(names))
     for index, name in enumerate(names):
@@ -646,14 +707,9 @@ def _class_project(page: Page, live_server_url: str, names: tuple[str, ...]) -> 
     page.goto(f"{live_server_url}/projects/{project_id}")
     expect(page.locator("#status-line")).to_contain_text("Ready", timeout=10_000)
     for count, name in enumerate(names, start=1):
-        page.fill("#new-object-label", name)
-        page.click("#add-object-button")
+        add_class(page, name)
+        mask_object(page, 15 * count, 15 * count)
         expect(page.locator("#object-list li")).to_have_count(count)
-        page.locator("#frame-canvas").click(position={"x": 15 * count, "y": 15 * count})
-        expect(page.locator("#accept-candidate-button")).to_be_enabled(timeout=10_000)
-        page.click("#accept-candidate-button")
-        expect(page.locator("#status-line")).to_contain_text("Saved", timeout=10_000)
-    page.click("#class-section summary")
     return project_id
 
 

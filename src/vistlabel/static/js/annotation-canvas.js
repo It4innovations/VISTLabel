@@ -11,13 +11,14 @@ const assetQuery = new URL(import.meta.url).search;
 const [
   { openExportDialog }, { setUpConceptSearch },
   { setUpThemeToggle }, { setUp: setUpWorkspacePanels },
-  { apiFetch, setUpLogout },
+  { apiFetch, setUpLogout, CSRF_HEADER, CSRF_HEADER_VALUE }, { paletteColor },
 ] = await Promise.all([
   import(`./exports.js${assetQuery}`),
   import(`./concept-search.js${assetQuery}`),
   import(`./theme.js${assetQuery}`),
   import(`./workspace-panels.js${assetQuery}`),
   import(`./session.js${assetQuery}`),
+  import(`./class-editor.js${assetQuery}`),
 ]);
 
 setUpThemeToggle("theme-toggle");
@@ -30,15 +31,31 @@ const frameHeight = parseInt(body.dataset.frameHeight, 10);
 const frameCount = parseInt(body.dataset.frameCount, 10);
 const videoFps = parseFloat(body.dataset.videoFps) || 15;
 
-const OBJECT_COLORS = [
-  [230, 25, 75], [60, 180, 75], [255, 225, 25], [0, 130, 200],
-  [245, 130, 48], [145, 30, 180], [70, 240, 240], [240, 50, 230],
-];
+// Stands for the object a brush stroke with nothing selected is creating,
+// until the server has given it an id.
 const UNDO_DEPTH = 20;
 // Per mouse-wheel notch, in slider units (percent, frame pixels).
 const WHEEL_ZOOM_STEP = 10;
 const WHEEL_BRUSH_STEP = 2;
 const SHOW_BOXES_STORAGE_KEY = "vistlabel-show-boxes";
+const BRUSH_RADIUS_STORAGE_KEY = "vistlabel-brush-radius";
+
+function readStoredInt(key) {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value === null ? null : parseInt(value, 10);
+  } catch (error) {
+    return null; // storage unavailable
+  }
+}
+
+function storeValue(key, value) {
+  try {
+    window.localStorage.setItem(key, String(value));
+  } catch (error) {
+    // storage unavailable: it just isn't remembered
+  }
+}
 
 function readShowBoxesPreference() {
   try {
@@ -52,6 +69,17 @@ const state = {
   projectRevision: parseInt(body.dataset.projectRevision, 10),
   currentFrame: clampFrame(parseInt(body.dataset.lastOpenedFrame, 10) || 0),
   selectedObjectId: body.dataset.selectedObjectId || null,
+  // Every selected object (Shift+click adds); selectedObjectId is the one
+  // edited by the brush, the last one clicked.
+  selectedObjectIds: new Set(body.dataset.selectedObjectId ? [body.dataset.selectedObjectId] : []),
+  // Clicks on the selected object: { frame, objectId, requests, candidate,
+  // score, backendId, closing }. The clicks give a candidate mask, shown but
+  // not saved; Confirm Mask (Enter) saves it, Refuse Mask (Esc) or moving on
+  // discards it.
+  promptSession: null,
+  // Saves run one after another so their frame revisions stay in step.
+  saveChain: Promise.resolve(),
+  cutLine: null, // [[x, y], ...] while dragging the cut tool
   // Always a registered backend: the server resolves the project's choice
   // against the registry and the configured default.
   selectedBackendId: body.dataset.selectedBackendId,
@@ -64,12 +92,11 @@ const state = {
   boxCache: new Map(), // object_id -> [x, y, width, height] of the saved mask
   showBoxes: readShowBoxesPreference(),
   pendingPoints: [],
-  candidate: null, // { objectId, rawCanvas, overlayCanvas }
   conceptOverlay: null,
   editMaskCanvas: null,
   editMaskObjectId: null,
-  tool: "point_positive",
-  brushRadius: 10,
+  tool: "segment",
+  brushRadius: readStoredInt(BRUSH_RADIUS_STORAGE_KEY) || 10,
   maskOpacity: 0.55,
   zoom: 1.0,
   showOffFrameObjects: false,
@@ -83,17 +110,16 @@ const state = {
   propagationEndFrame: frameCount - 1, // last good value of the "Propagate to" box
   // Undo/redo history, newest last: { kind: "mask", canvas } for a brush or
   // eraser stroke on the edit mask, { kind: "deleted", objectIds, name } for
-  // a deleted object or class. Strokes belong to one object on one frame and
-  // are dropped when either changes; deletes stay until the page closes.
+  // a deleted object or class, { kind: "edit", undoId, name, redo } for a
+  // merge, split or cut (the server keeps what it changed). Strokes belong
+  // to one object on one frame and are dropped when either changes; the
+  // rest stay until the page closes.
   undoStack: [],
   redoStack: [],
   historyBusy: false, // an undo/redo of a delete is waiting on the server
   frameImage: null,
   pendingAxisPoints: [],
   propagationJobId: null,
-  // "Hide" (H): view-only, per frame -- `${frame}:${objectId}` keys of
-  // overlays not drawn. Never saved; the data and the export are unchanged.
-  viewHidden: new Set(),
 };
 
 const els = {
@@ -108,17 +134,21 @@ const els = {
   classSection: document.getElementById("class-section"),
   classCount: document.getElementById("class-count"),
   classList: document.getElementById("class-list"),
-  newObjectLabel: document.getElementById("new-object-label"),
-  addObjectButton: document.getElementById("add-object-button"),
+  newClassName: document.getElementById("new-class-name"),
+  addClassButton: document.getElementById("add-class-button"),
+  mergeObjectsButton: document.getElementById("merge-objects-button"),
+  splitObjectButton: document.getElementById("split-object-button"),
+  deleteObjectsButton: document.getElementById("delete-objects-button"),
   brushRadius: document.getElementById("brush-radius"),
+  brushRadiusValue: document.getElementById("brush-radius-value"),
   maskOpacity: document.getElementById("mask-opacity"),
   showBoxes: document.getElementById("show-boxes"),
   zoomSlider: document.getElementById("zoom-slider"),
   canvasScroll: document.getElementById("canvas-scroll"),
   undoButton: document.getElementById("undo-button"),
   redoButton: document.getElementById("redo-button"),
-  acceptButton: document.getElementById("accept-candidate-button"),
-  clearPointsButton: document.getElementById("clear-points-button"),
+  confirmMaskButton: document.getElementById("confirm-mask-button"),
+  refuseMaskButton: document.getElementById("refuse-mask-button"),
   prevFrameButton: document.getElementById("prev-frame-button"),
   nextFrameButton: document.getElementById("next-frame-button"),
   frameSlider: document.getElementById("frame-slider"),
@@ -213,15 +243,27 @@ function clampFrame(index) {
   return Math.max(0, Math.min(frameCount - 1, index));
 }
 
-function objectColor(objectId) {
-  const index = state.objects.findIndex((o) => o.object_id === objectId);
-  const [r, g, b] = OBJECT_COLORS[(index < 0 ? 0 : index) % OBJECT_COLORS.length];
-  return `rgb(${r}, ${g}, ${b})`;
+// Masks are drawn in their class's color (set in the class list), so every
+// object of one class looks the same; the selection is outlined instead.
+function labelColorHex(labelId) {
+  const index = state.labels.findIndex((label) => label.label_id === labelId);
+  if (index < 0) return paletteColor(Math.max(0, labelId || 0));
+  return state.labels[index].color || paletteColor(index);
+}
+
+function hexToRgb(hex) {
+  const value = parseInt(String(hex).replace("#", ""), 16) || 0;
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
 }
 
 function objectColorTuple(objectId) {
-  const index = state.objects.findIndex((o) => o.object_id === objectId);
-  return OBJECT_COLORS[(index < 0 ? 0 : index) % OBJECT_COLORS.length];
+  const object = state.objects.find((o) => o.object_id === objectId);
+  return hexToRgb(object ? labelColorHex(object.label_id) : paletteColor(0));
+}
+
+function objectColor(objectId) {
+  const [r, g, b] = objectColorTuple(objectId);
+  return `rgb(${r}, ${g}, ${b})`;
 }
 
 function setStatus(text) {
@@ -380,14 +422,17 @@ function render() {
   if (state.frameImage) {
     ctx.drawImage(state.frameImage, 0, 0);
   }
+  const editing = state.editMaskCanvas ? state.editMaskObjectId : null;
   for (const object of state.objects) {
-    if (isViewHidden(object.object_id)) continue;
+    // The one being edited is drawn from the edit mask below, so an erased
+    // area doesn't show the saved mask underneath until the save lands.
+    if (object.object_id === editing) continue;
     const overlay = state.overlayCache.get(object.object_id);
     if (overlay) {
       ctx.drawImage(overlay, 0, 0);
     }
   }
-  if (state.editMaskCanvas && state.editMaskObjectId && !isViewHidden(state.editMaskObjectId)) {
+  if (state.editMaskCanvas && state.editMaskObjectId) {
     const [r, g, b] = objectColorTuple(state.editMaskObjectId);
     ctx.save();
     ctx.globalAlpha = Math.min(1, state.maskOpacity + 0.25);
@@ -397,9 +442,8 @@ function render() {
     ctx.restore();
   }
   renderObjectBoxes();
-  if (state.candidate) {
-    ctx.drawImage(state.candidate.overlayCanvas, 0, 0);
-  }
+  drawSelectionOutlines();
+  if (state.cutLine) drawCutLine(state.cutLine);
   if (state.conceptOverlay) ctx.drawImage(state.conceptOverlay, 0, 0);
   renderPromptPoints();
   const savedAxisHint = savedGeometryHintPolyline();
@@ -419,7 +463,6 @@ function renderObjectBoxes() {
   const boxes = [];
   if (state.showBoxes) {
     for (const object of state.objects) {
-      if (isViewHidden(object.object_id)) continue;
       const box = state.boxCache.get(object.object_id);
       if (box) boxes.push([box, objectColor(object.object_id), object.label_name]);
     }
@@ -492,6 +535,39 @@ function maskBoxFromBinaryCanvas(canvas) {
     }
   }
   return maxX < 0 ? null : [minX, minY, maxX - minX + 1, maxY - minY + 1];
+}
+
+// A dashed box around each selected object on this frame.
+function drawSelectionOutlines() {
+  const width = 2 / state.zoom;
+  ctx.save();
+  ctx.lineWidth = width;
+  for (const objectId of state.selectedObjectIds) {
+    const box = state.boxCache.get(objectId);
+    if (!box) continue;
+    const [x, y, w, h] = box;
+    ctx.setLineDash([6 / state.zoom, 4 / state.zoom]);
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.strokeRect(x - width, y - width, w + 2 * width, h + 2 * width);
+    ctx.lineDashOffset = 5 / state.zoom;
+    ctx.strokeStyle = "rgba(0,0,0,0.8)";
+    ctx.strokeRect(x - width, y - width, w + 2 * width, h + 2 * width);
+    ctx.lineDashOffset = 0;
+  }
+  ctx.restore();
+}
+
+function drawCutLine(line) {
+  if (line.length < 1) return;
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,40,40,0.95)";
+  ctx.lineWidth = Math.max(2, 3 / state.zoom);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  line.forEach(([x, y], index) => (index === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.stroke();
+  ctx.restore();
 }
 
 function savedGeometryHintPolyline() {
@@ -611,11 +687,11 @@ let frameLoadGeneration = 0;
 async function loadFrame(frameIndex, prefetched = null) {
   const generation = ++frameLoadGeneration;
   conceptSearch.invalidate();
+  endPromptSession();
   state.currentFrame = frameIndex;
   state.pendingPoints = [];
   state.pendingAxisPoints = [];
-  state.candidate = null;
-  els.acceptButton.disabled = true;
+  state.cutLine = null;
   els.saveAxisHintButton.disabled = true;
   els.frameSlider.value = String(frameIndex);
   els.frameNumberInput.value = String(frameIndex);
@@ -643,6 +719,7 @@ async function loadFrame(frameIndex, prefetched = null) {
   await rebuildEditMaskForSelectedObject();
   applyZoom();
   renderObjectList();
+  updateObjectActionButtons();
   renderFrameExcluded();
   render();
   persistUiState({ last_opened_frame: frameIndex });
@@ -654,8 +731,7 @@ async function loadFrame(frameIndex, prefetched = null) {
 // backend can be available while supporting only a subset of prompt types,
 // so availability alone is not enough to decide what the rail may offer.
 const TOOL_CAPABILITY = {
-  point_positive: "point_prompts",
-  point_negative: "point_prompts",
+  segment: "point_prompts",
 };
 
 const CAPABILITY_LABEL = {
@@ -698,7 +774,7 @@ function applyBackendCapabilities() {
   const currentReason = currentCapability ? unsupportedReason(currentCapability) : null;
   if (currentReason) {
     setTool("brush");
-    setStatus(`${currentReason} -- switched to the brush; use SAM 2.1 for point prompts`);
+    setStatus(`${currentReason} -- switched to the brush; use SAM 2.1 or SAM 3 for clicks`);
   }
 }
 
@@ -750,10 +826,18 @@ async function loadLabelsAndObjects() {
   renderClassList();
   state.objects = objects.objects;
   state.objectsRevision = objects.revision;
-  if (!state.selectedObjectId && state.objects.length > 0) {
-    state.selectedObjectId = state.objects[0].object_id;
-  }
+  pruneSelection();
+  renderClassList();
   renderObjectList();
+}
+
+// Drops selected ids whose object is gone.
+function pruneSelection() {
+  const ids = new Set(state.objects.map((object) => object.object_id));
+  state.selectedObjectIds = new Set([...state.selectedObjectIds].filter((id) => ids.has(id)));
+  if (state.selectedObjectId && !ids.has(state.selectedObjectId)) {
+    state.selectedObjectId = [...state.selectedObjectIds].pop() || null;
+  }
 }
 
 // Lists the objects on this frame (active or deactivated), the selected one
@@ -767,17 +851,16 @@ function renderObjectList() {
     const frameEntry = frameObjects.find((o) => o.object_id === object.object_id);
     const inactiveHere = isInactiveOnFrame(object.object_id);
     if (
-      !frameEntry && !inactiveHere && object.object_id !== state.selectedObjectId
+      !frameEntry && !inactiveHere && !state.selectedObjectIds.has(object.object_id)
       && !state.unplacedObjectIds.has(object.object_id)
     ) {
       offFrameCount += 1;
       if (!state.showOffFrameObjects) continue;
     }
-    const hiddenHere = Boolean(frameEntry) && isViewHidden(object.object_id);
-
     const item = document.createElement("li");
+    item.dataset.objectId = object.object_id;
     item.className = [
-      object.object_id === state.selectedObjectId ? "selected" : "",
+      state.selectedObjectIds.has(object.object_id) ? "selected" : "",
       inactiveHere ? "inactive" : "",
       object.locked ? "locked" : "",
     ].join(" ").trim();
@@ -789,7 +872,7 @@ function renderObjectList() {
 
     let stateSuffix = "";
     if (inactiveHere) stateSuffix = " [inactive]";
-    else if (frameEntry) stateSuffix = ` [${frameEntry.occlusion_state}${hiddenHere ? ", hidden" : ""}]`;
+    else if (frameEntry) stateSuffix = ` [${frameEntry.occlusion_state}]`;
     const label = document.createElement("span");
     label.textContent = `${object.label_name} (${object.object_id.slice(0, 10)})${stateSuffix}`;
     if (frameEntry && frameEntry.review_reasons && frameEntry.review_reasons.length > 0) {
@@ -797,7 +880,10 @@ function renderObjectList() {
     }
     item.appendChild(label);
 
-    item.addEventListener("click", () => selectObject(object.object_id));
+    item.title = "Click selects, Shift+click adds to the selection (to merge or propagate)";
+    item.addEventListener("click", (event) => selectObject(
+      object.object_id, { additive: event.shiftKey || event.ctrlKey || event.metaKey }
+    ));
 
     const button = (text, title, onClick) => {
       const element = document.createElement("button");
@@ -810,14 +896,30 @@ function renderObjectList() {
       });
       return element;
     };
+    // Class, then what applies on this frame, then what applies everywhere.
     const actions = document.createElement("div");
     actions.className = "object-actions";
     const classButton = button(
-      "Class", "Change this object's class on every frame",
-      () => editObjectClass(object, label)
+      "Class ▾", "Change this object's class on every frame",
+      () => openObjectMenuForObject(object.object_id, classButton)
     );
     classButton.classList.add("object-class");
+    classButton.setAttribute("aria-haspopup", "menu");
     actions.appendChild(classButton);
+    if (frameEntry || inactiveHere) {
+      const activation = button(
+        inactiveHere ? "Activate" : "Deactivate",
+        inactiveHere
+          ? "Restore this object's mask on this frame, so it's exported again (D)"
+          : "Leave this object out of this frame and its export, e.g. when it's out of view;"
+            + " the mask is kept, so Activate brings it back (D)",
+        () => toggleObjectActiveOnFrame(object.object_id).catch(
+          (error) => setStatus(`Could not (de)activate: ${error.detail || error.message}`)
+        )
+      );
+      activation.classList.add("object-activation");
+      actions.appendChild(activation);
+    }
     const lockButton = button(
       object.locked ? "Unlock" : "Lock",
       object.locked
@@ -838,30 +940,6 @@ function renderObjectList() {
     deleteButton.classList.add("object-delete");
     deleteButton.disabled = Boolean(object.locked);
     actions.appendChild(deleteButton);
-    if (frameEntry || inactiveHere) {
-      const activation = button(
-        inactiveHere ? "Activate" : "Deactivate",
-        inactiveHere
-          ? "Restore this object's mask on this frame, so it's exported again (D)"
-          : "Remove this object from this frame and its export, e.g. when it's out of view (D)",
-        () => toggleObjectActiveOnFrame(object.object_id).catch(
-          (error) => setStatus(`Could not (de)activate: ${error.detail || error.message}`)
-        )
-      );
-      activation.classList.add("object-activation");
-      actions.appendChild(activation);
-    }
-    if (frameEntry) {
-      const visibility = button(
-        hiddenHere ? "Show" : "Hide",
-        hiddenHere
-          ? "Draw this object's mask on this frame again (H)"
-          : "Stop drawing this object's mask on this frame -- view only, still exported (H)",
-        () => toggleObjectViewHidden(object.object_id)
-      );
-      visibility.classList.add("object-visibility");
-      actions.appendChild(visibility);
-    }
     item.appendChild(actions);
 
     els.objectList.appendChild(item);
@@ -872,46 +950,8 @@ function renderObjectList() {
     : `Show ${offFrameCount} not on this frame`;
 }
 
-// "Class": swap the object's name for a text box (with the project's classes
-// as suggestions) in place. Enter saves, Escape or clicking away cancels.
-function editObjectClass(object, labelSpan) {
-  const input = document.createElement("input");
-  input.type = "text";
-  input.className = "object-class-input";
-  input.value = object.label_name;
-  input.setAttribute("list", "object-label-suggestions");
-  input.setAttribute("aria-label", `New class for ${object.label_name}`);
-  input.title = "Enter saves the new class on every frame, Escape cancels";
-  input.addEventListener("click", (event) => event.stopPropagation());
-  let finished = false;
-  const finish = (save) => {
-    if (finished) return;
-    finished = true;
-    const labelName = input.value.trim();
-    if (save && labelName && labelName !== object.label_name) {
-      changeObjectClass(object.object_id, labelName);
-    } else {
-      renderObjectList();
-    }
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      finish(true);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      finish(false);
-    }
-  });
-  input.addEventListener("blur", () => finish(false));
-  labelSpan.replaceWith(input);
-  input.focus();
-  input.select();
-}
-
 // The server writes the new class onto the object's masks in every frame
-// (exports read it from there), and drops the old class if nothing else
-// uses it.
+// (exports read it from there). The old class stays in the class list.
 async function changeObjectClass(objectId, labelName) {
   const object = state.objects.find((o) => o.object_id === objectId);
   if (!object) return;
@@ -938,15 +978,75 @@ async function changeObjectClass(objectId, labelName) {
   setStatus(`${before} is now ${labelName} on every frame`);
 }
 
-async function selectObject(objectId) {
-  state.selectedObjectId = objectId;
-  state.pendingPoints = [];
-  state.candidate = null;
-  els.acceptButton.disabled = true;
+// Click selects one object; additive (Shift+click) adds or removes it.
+async function selectObject(objectId, { additive = false } = {}) {
+  endPromptSession();
+  if (additive) {
+    if (state.selectedObjectIds.has(objectId)) {
+      state.selectedObjectIds.delete(objectId);
+      if (state.selectedObjectId === objectId) {
+        state.selectedObjectId = [...state.selectedObjectIds].pop() || null;
+      }
+    } else {
+      state.selectedObjectIds.add(objectId);
+      state.selectedObjectId = objectId;
+    }
+  } else {
+    state.selectedObjectIds = new Set([objectId]);
+    state.selectedObjectId = objectId;
+  }
   renderObjectList();
+  updateObjectActionButtons();
   await rebuildEditMaskForSelectedObject();
   render();
-  persistUiState({ selected_object_id: objectId });
+  if (state.selectedObjectId) persistUiState({ selected_object_id: state.selectedObjectId });
+}
+
+// Synchronous: no edit-mask rebuild (the caller sets the edit mask).
+function setSelection(objectIds) {
+  state.selectedObjectIds = new Set(objectIds);
+  state.selectedObjectId = objectIds[objectIds.length - 1] || null;
+  renderObjectList();
+  updateObjectActionButtons();
+}
+
+// Esc with nothing else to cancel: the next brush stroke or click starts a
+// new object of the active class.
+function clearSelection() {
+  endPromptSession();
+  setSelection([]);
+  state.editMaskCanvas = null;
+  state.editMaskObjectId = null;
+  render();
+}
+
+function updateObjectActionButtons() {
+  const count = state.selectedObjectIds.size;
+  els.mergeObjectsButton.disabled = count < 2;
+  els.deleteObjectsButton.disabled = count < 1;
+  // Split needs a mask of several pieces on this frame (one piece: cut it).
+  const entry = (state.frameAnnotation?.objects || [])
+    .find((o) => o.object_id === state.selectedObjectId);
+  els.splitObjectButton.disabled = count !== 1 || !entry || entry.connected_component_count < 2;
+}
+
+// Topmost object whose mask on this frame covers (x, y), or null.
+function objectAt(x, y) {
+  const px = Math.floor(x);
+  const py = Math.floor(y);
+  if (px < 0 || py < 0 || px >= frameWidth || py >= frameHeight) return null;
+  const onFrame = new Set((state.frameAnnotation?.objects || []).map((o) => o.object_id));
+  for (const object of [...state.objects].reverse()) {
+    const objectId = object.object_id;
+    if (!onFrame.has(objectId)) continue;
+    const binary = objectId === state.editMaskObjectId && state.editMaskCanvas
+      ? state.editMaskCanvas
+      : objectMaskCache.get(`${state.currentFrame}:${objectId}`);
+    if (!binary) continue;
+    const pixel = binary.getContext("2d").getImageData(px, py, 1, 1).data;
+    if (pixel[0] > 127 && pixel[3] > 127) return objectId;
+  }
+  return null;
 }
 
 async function rebuildEditMaskForSelectedObject() {
@@ -1040,13 +1140,19 @@ function renderLabelSuggestions() {
 // or deletes it -- all for every object of the class, on every frame.
 function renderClassList() {
   els.classList.innerHTML = "";
-  els.classSection.hidden = state.labels.length === 0;
   els.classCount.textContent = `(${state.labels.length})`;
   state.labels.forEach((label, index) => {
     const item = document.createElement("li");
     const number = document.createElement("span");
     number.className = "class-number";
     number.textContent = String(index);
+    const color = document.createElement("input");
+    color.type = "color";
+    color.className = "class-color";
+    color.value = labelColorHex(label.label_id);
+    color.title = "Color of this class";
+    color.setAttribute("aria-label", `Color of ${label.name}`);
+    color.addEventListener("change", () => recolorClass(label, color.value));
     const name = document.createElement("input");
     name.type = "text";
     name.className = "class-name";
@@ -1063,7 +1169,7 @@ function renderClassList() {
     });
     // "change" fires on Enter and on leaving the box with an edited value.
     name.addEventListener("change", () => renameClass(label, name.value));
-    item.append(number, name);
+    item.append(number, color, name);
 
     const button = (text, title, onClick) => {
       const element = document.createElement("button");
@@ -1075,6 +1181,11 @@ function renderClassList() {
       item.appendChild(element);
       return element;
     };
+    const add = button(
+      "Add", "Add a new object of this class and select it, to click or paint its mask",
+      () => addObjectOfClass(label)
+    );
+    add.classList.add("class-add");
     for (const [text, offset, title] of [
       ["↑", -1, "Move up (lower class number)"],
       ["↓", 1, "Move down (higher class number)"],
@@ -1139,9 +1250,7 @@ async function reloadObjectsAndFrame() {
   state.objects = objects.objects;
   state.objectsRevision = objects.revision;
   const ids = new Set(state.objects.map((object) => object.object_id));
-  if (state.selectedObjectId && !ids.has(state.selectedObjectId)) {
-    state.selectedObjectId = state.objects[0]?.object_id || null;
-  }
+  pruneSelection();
   for (const key of [...objectMaskCache.keys()]) {
     if (!ids.has(key.slice(key.indexOf(":") + 1))) objectMaskCache.delete(key);
   }
@@ -1243,7 +1352,41 @@ async function deleteClass(label) {
   }
 }
 
-// The server drops a class once its last object is deleted or relabeled.
+// The class new masks get; the first one until another is picked.
+async function addClass() {
+  let name = els.newClassName.value.trim();
+  if (!name) {
+    let number = state.labels.length + 1;
+    while (state.labels.some((label) => label.name === `class ${number}`)) number += 1;
+    name = `class ${number}`;
+  }
+  if (state.labels.some((label) => label.name === name)) {
+    setStatus(`There is a class "${name}" already`);
+    return;
+  }
+  try {
+    await resolveLabelId(name, paletteColor(state.labels.length));
+    els.newClassName.value = "";
+    setStatus(`Added class ${name} -- its Add button creates an object of it`);
+  } catch (error) {
+    setStatus(`Could not add the class: ${error.detail || error.message}`);
+  }
+}
+
+async function recolorClass(label, color) {
+  try {
+    await apiJson("PATCH", `/api/v1/projects/${projectId}/labels/${label.label_id}`, { color });
+  } catch (error) {
+    setStatus(`Could not change the color: ${error.detail || error.message}`);
+    renderClassList();
+    return;
+  }
+  await refreshLabels();
+  await loadFrame(state.currentFrame); // the overlays carry the color
+  setStatus(`"${label.name}" is now drawn in ${color}`);
+}
+
+// Classes stay in the list until deleted, also without objects.
 async function refreshLabels() {
   try {
     state.labels = (await apiGet(`/api/v1/projects/${projectId}/labels`)).labels;
@@ -1284,7 +1427,7 @@ async function moveClass(labelId, offset) {
 // label_id is the label's stable identity (objects and frames store it), so
 // it must be unique and never reassigned; the exported class number is its
 // position in the list instead (see renderClassList).
-async function resolveLabelId(labelName) {
+async function resolveLabelId(labelName, color = null) {
   const existing = state.labels.find((label) => label.name === labelName);
   if (existing) {
     return existing.label_id;
@@ -1300,7 +1443,10 @@ async function resolveLabelId(labelName) {
   } else {
     labelId = latest.reduce((max, label) => Math.max(max, label.label_id), -1) + 1;
     const updated = await apiJson("PUT", `/api/v1/projects/${projectId}/labels`, {
-      labels: [...latest, { label_id: labelId, name: labelName }],
+      labels: [
+        ...latest,
+        { label_id: labelId, name: labelName, color: color || paletteColor(latest.length) },
+      ],
     });
     state.labels = updated.labels;
   }
@@ -1309,24 +1455,244 @@ async function resolveLabelId(labelName) {
   return labelId;
 }
 
-async function createObject() {
-  const labelName = els.newObjectLabel.value.trim();
-  if (!labelName) {
-    setStatus("Enter an object name first");
-    els.newObjectLabel.focus();
-    return;
-  }
-  const labelId = await resolveLabelId(labelName);
+async function createObjectOfClass(label) {
   const created = await apiJson("POST", `/api/v1/projects/${projectId}/objects`, {
-    label_id: labelId,
-    label_name: labelName,
+    label_id: label.label_id,
+    label_name: label.name,
   });
   state.objects.push(created);
   state.unplacedObjectIds.add(created.object_id);
   state.objectsRevision += 1;
-  els.newObjectLabel.value = "";
-  await selectObject(created.object_id);
-  setStatus(`Created object ${labelName} (${created.object_id})`);
+  renderObjectList();
+  return created;
+}
+
+// "Add" in the class list: a new object of the class, selected, so the next
+// clicks (2) or brush strokes (3) give it its mask.
+async function addObjectOfClass(label) {
+  endPromptSession();
+  let created;
+  try {
+    created = await createObjectOfClass(label);
+  } catch (error) {
+    setStatus(`Could not add the object: ${error.detail || error.message}`);
+    return;
+  }
+  setSelection([created.object_id]);
+  await rebuildEditMaskForSelectedObject();
+  if (state.tool !== "segment" && state.tool !== "brush") setTool("segment");
+  render();
+  persistUiState({ selected_object_id: created.object_id });
+  setStatus(
+    `New ${label.name} object -- click it in the frame (left adds, right removes) `
+    + "or paint it with the brush"
+  );
+}
+
+// Merge the selected objects (one class) into the first selected one, on
+// every frame. The others are removed.
+async function mergeSelectedObjects() {
+  const primary = state.selectedObjectId;
+  const ids = [primary, ...[...state.selectedObjectIds].filter((id) => id !== primary)]
+    .filter(Boolean);
+  if (ids.length < 2) {
+    setStatus("Shift+click at least two objects of one class to merge them");
+    return;
+  }
+  const classes = new Set(ids.map((id) => state.objects.find((o) => o.object_id === id)?.label_id));
+  if (classes.size > 1) {
+    setStatus("Only objects of the same class can be merged");
+    return;
+  }
+  endPromptSession();
+  await state.saveChain;
+  setStatus(`Merging ${ids.length} objects...`);
+  try {
+    const result = await mergeObjects(ids);
+    pushEdit(result.undo_id, `the merge of ${ids.length} objects`, async () => {
+      const again = await mergeObjects(ids);
+      return again.undo_id;
+    });
+    setStatus(
+      `Merged ${ids.length} objects into one (on ${result.frame_count} frame(s))`
+      + " -- Undo (Ctrl+Z) splits them again"
+    );
+  } catch (error) {
+    await reloadObjectsAndFrame();
+    setStatus(`Could not merge: ${error.detail || error.message}`);
+  }
+}
+
+async function mergeObjects(ids) {
+  const result = await apiJson("POST", `/api/v1/projects/${projectId}/objects/merge`, {
+    expected_revision: state.objectsRevision,
+    object_ids: ids,
+  });
+  objectMaskCache.clear();
+  setSelection([result.object.object_id]);
+  await reloadObjectsAndFrame();
+  return result;
+}
+
+// Split one object's mask on this frame: into its separate parts, or along
+// a cut line. Each piece becomes an object of the same class.
+async function splitObjectOnFrame(objectId, request) {
+  endPromptSession();
+  await state.saveChain;
+  const frameIndex = state.currentFrame;
+  const what = request.mode === "cut" ? "cut" : "split";
+  try {
+    const result = await splitObject(frameIndex, objectId, request);
+    pushEdit(result.undo_id, `the ${what}`, async () => {
+      const again = await splitObject(frameIndex, objectId, request);
+      return again.undo_id;
+    });
+    setStatus(
+      `${what === "cut" ? "Cut" : "Split"} into ${result.new_objects.length + 1} objects`
+      + " -- Undo (Ctrl+Z) joins them again"
+    );
+  } catch (error) {
+    setStatus(`Could not ${what}: ${error.detail || error.message}`);
+  }
+}
+
+// Redo may run on another frame than the one on screen.
+async function splitObject(frameIndex, objectId, request) {
+  const revision = frameIndex === state.currentFrame
+    ? state.frameAnnotation.revision
+    : (await apiGet(`/api/v1/projects/${projectId}/frames/${frameIndex}/annotations`)).revision;
+  const result = await apiJson(
+    "POST", `/api/v1/projects/${projectId}/frames/${frameIndex}/objects/${objectId}/split`,
+    { expected_revision: revision, ...request }
+  );
+  for (const key of [...objectMaskCache.keys()]) {
+    if (key.startsWith(`${frameIndex}:`)) objectMaskCache.delete(key);
+  }
+  setSelection([objectId, ...result.new_objects.map((o) => o.object_id)]);
+  await reloadObjectsAndFrame();
+  return result;
+}
+
+// A merge, split or cut, for Undo: the server undoes it by its undo id;
+// Redo runs it again, which gives a new one.
+function pushEdit(undoId, name, redo) {
+  state.undoStack.push({ kind: "edit", undoId, name, redo });
+  state.redoStack = [];
+  updateUndoRedoButtons();
+}
+
+async function undoEdit(entry) {
+  setStatus(`Undoing ${entry.name}...`);
+  try {
+    await apiJson("POST", `/api/v1/projects/${projectId}/edits/${entry.undoId}/undo`);
+  } catch (error) {
+    // Refused (the objects changed since) or gone: it can't be undone, so
+    // it leaves the history rather than block what's under it.
+    state.undoStack = state.undoStack.filter((other) => other !== entry);
+    await reloadObjectsAndFrame();
+    setStatus(`Could not undo ${entry.name}: ${error.detail || error.message}`);
+    return false;
+  }
+  objectMaskCache.clear();
+  setSelection([]);
+  state.editMaskCanvas = null;
+  state.editMaskObjectId = null;
+  await reloadObjectsAndFrame();
+  setStatus(`Undid ${entry.name} (Redo does it again)`);
+  return true;
+}
+
+async function redoEdit(entry) {
+  setStatus(`Redoing ${entry.name}...`);
+  try {
+    entry.undoId = await entry.redo();
+  } catch (error) {
+    state.redoStack = state.redoStack.filter((other) => other !== entry);
+    await reloadObjectsAndFrame();
+    setStatus(`Could not redo ${entry.name}: ${error.detail || error.message}`);
+    return false;
+  }
+  setStatus(`Redid ${entry.name} -- Undo (Ctrl+Z) takes it back`);
+  return true;
+}
+
+function isOnFrame(objectId) {
+  return (state.frameAnnotation?.objects || []).some((o) => o.object_id === objectId)
+    || isInactiveOnFrame(objectId);
+}
+
+// Removes the objects' masks from the current frame only; the objects and
+// their masks on every other frame stay.
+async function removeFromFrame(objectIds) {
+  endPromptSession();
+  await state.saveChain;
+  const frameIndex = state.currentFrame;
+  let failure = null;
+  for (const objectId of objectIds) {
+    try {
+      const updated = await apiJson(
+        "PATCH", `/api/v1/projects/${projectId}/frames/${frameIndex}/annotations`,
+        { expected_revision: state.frameAnnotation.revision, remove_object_id: objectId }
+      );
+      state.frameAnnotation = updated;
+      objectMaskCache.delete(`${frameIndex}:${objectId}`);
+    } catch (error) {
+      failure = error;
+      break;
+    }
+  }
+  await loadFrame(frameIndex);
+  panels.refreshReviewQueue();
+  setStatus(failure
+    ? `Could not remove the mask: ${failure.detail || failure.message}`
+    : `Removed ${objectCountText(objectIds.length)} from frame ${frameIndex} only`);
+}
+
+async function removeLockedFromFrame(objectIds) {
+  const here = objectIds.filter(isOnFrame);
+  if (here.length === 0) {
+    setStatus("Locked -- it has no mask on this frame to remove (unlock it to delete it)");
+    return;
+  }
+  const names = here
+    .map((id) => state.objects.find((o) => o.object_id === id)?.label_name || id)
+    .join(", ");
+  if (!window.confirm(
+    `${names}: locked, so the object stays in the project.
+
+`
+    + `Remove its mask from frame ${state.currentFrame} only? Every other frame keeps its mask.`
+  )) return;
+  await removeFromFrame(here);
+}
+
+async function deleteSelectedObjects() {
+  const ids = [...state.selectedObjectIds];
+  if (ids.length === 0) return;
+  // Locked objects can't be deleted, so Delete takes them off this frame.
+  if (ids.every((id) => state.objects.find((o) => o.object_id === id)?.locked)) {
+    await removeLockedFromFrame(ids);
+    return;
+  }
+  if (ids.length === 1) {
+    await deleteObject(ids[0]);
+    return;
+  }
+  const locked = ids.filter((id) => state.objects.find((o) => o.object_id === id)?.locked);
+  if (locked.length) {
+    setStatus(`${objectCountText(locked.length)} of the selection locked -- unlock to delete`);
+    return;
+  }
+  const name = objectCountText(ids.length);
+  if (!window.confirm(
+    `Delete ${name} from the whole project?\n\n` +
+    "Their masks on every frame are deleted too. Undo (Ctrl+Z) brings them back."
+  )) return;
+  endPromptSession();
+  if (await deleteObjects(ids, name)) {
+    pushDeletion(ids, name);
+    setStatus(`Deleted ${name} -- Undo (Ctrl+Z) brings them back`);
+  }
 }
 
 // Lock/Unlock: a locked object can't be deleted, alone or with its class.
@@ -1411,6 +1777,7 @@ async function restoreDeleted(entry) {
     return false;
   }
   state.selectedObjectId = entry.objectIds[0];
+  state.selectedObjectIds = new Set(entry.objectIds);
   persistUiState({ selected_object_id: state.selectedObjectId });
   await reloadObjectsAndFrame();
   setStatus(`Restored ${entry.name} (Redo deletes it again)`);
@@ -1419,23 +1786,6 @@ async function restoreDeleted(entry) {
 
 function isInactiveOnFrame(objectId) {
   return (state.frameAnnotation?.inactive_objects || []).some((o) => o.object_id === objectId);
-}
-
-function isViewHidden(objectId) {
-  return state.viewHidden.has(`${state.currentFrame}:${objectId}`);
-}
-
-// Hide/Show (H): only stops drawing the object's mask on this frame, e.g. to
-// see what's underneath. Nothing is saved; the export is unchanged.
-function toggleObjectViewHidden(objectId) {
-  if (!state.frameAnnotation?.objects.some((o) => o.object_id === objectId)) return;
-  const key = `${state.currentFrame}:${objectId}`;
-  const hide = !state.viewHidden.has(key);
-  if (hide) state.viewHidden.add(key);
-  else state.viewHidden.delete(key);
-  renderObjectList();
-  render();
-  setStatus(`${hide ? "Hidden" : "Shown"} on frame ${state.currentFrame} (view only)`);
 }
 
 // Deactivate/Activate (D) an object on this frame only (e.g. out of view):
@@ -1455,7 +1805,6 @@ async function toggleObjectActiveOnFrame(objectId) {
   );
   state.frameAnnotation = updated;
   renderReviewStatus();
-  state.viewHidden.delete(`${frameIndex}:${objectId}`);
   const cacheKey = `${frameIndex}:${objectId}`;
   if (inactive) {
     const image = await loadMaskImage(frameIndex, objectId);
@@ -1493,7 +1842,6 @@ async function toggleAllObjectsActiveOnFrame() {
     "PATCH", `/api/v1/projects/${projectId}/frames/${frameIndex}/annotations`,
     { expected_revision: frame.revision, all_objects_active: activate }
   );
-  for (const o of affected) state.viewHidden.delete(`${frameIndex}:${o.object_id}`);
   // Reloading redraws every mask and box from what the server now has.
   if (state.currentFrame === frameIndex) await loadFrame(frameIndex);
   panels.refreshReviewQueue();
@@ -1556,9 +1904,15 @@ function renderReviewStatus() {
 
 async function upsertObjectMask(objectId, base64Png, source, {
   backendId, manuallyModified, confidence = null, provenance = null,
+  frameIndex = state.currentFrame,
 } = {}) {
+  // A save queued before the operator moved on still goes to its own frame.
+  const onScreen = frameIndex === state.currentFrame;
+  const revision = onScreen
+    ? state.frameAnnotation.revision
+    : (await apiGet(`/api/v1/projects/${projectId}/frames/${frameIndex}/annotations`)).revision;
   const payload = {
-    expected_revision: state.frameAnnotation.revision,
+    expected_revision: revision,
     upsert_object: {
       object_id: objectId,
       label_id: state.objects.find((o) => o.object_id === objectId)?.label_id ?? 0,
@@ -1573,18 +1927,28 @@ async function upsertObjectMask(objectId, base64Png, source, {
     },
   };
   const updated = await apiJson(
-    "PATCH", `/api/v1/projects/${projectId}/frames/${state.currentFrame}/annotations`, payload
+    "PATCH", `/api/v1/projects/${projectId}/frames/${frameIndex}/annotations`, payload
   );
+  state.unplacedObjectIds.delete(objectId);
+  if (frameIndex !== state.currentFrame) {
+    objectMaskCache.delete(`${frameIndex}:${objectId}`);
+    setStatus(`Saved on frame ${frameIndex} (revision ${updated.revision})`);
+    return;
+  }
   state.frameAnnotation = updated;
   renderReviewStatus();
-  state.unplacedObjectIds.delete(objectId);
   await cacheAndOverlayMask(objectId, base64Png);
-  // A freshly saved mask should be seen, not stay view-hidden.
-  state.viewHidden.delete(`${state.currentFrame}:${objectId}`);
-  // The list shows per-frame state (occlusion, Deactivate/Hide), now changed.
+  // The list shows per-frame state (occlusion, Deactivate), now changed.
   renderObjectList();
+  updateObjectActionButtons();
   render();
   setStatus(`Saved (revision ${updated.revision})`);
+}
+
+function enqueueSave(task) {
+  const run = state.saveChain.then(task);
+  state.saveChain = run.catch(() => {});
+  return run;
 }
 
 let uiStateSaveTimer = null;
@@ -1614,9 +1978,12 @@ function setTool(tool) {
   const capability = TOOL_CAPABILITY[tool];
   const reason = capability ? unsupportedReason(capability) : null;
   if (reason) {
-    setStatus(`${reason} -- use SAM 2.1 for point prompts`);
+    setStatus(`${reason} -- use SAM 2.1 or SAM 3 for clicks`);
     return;
   }
+  if (tool === "eraser") tool = "brush"; // one tool: right-drag erases
+  if (tool !== "segment") endPromptSession();
+  if (tool !== "cut") state.cutLine = null;
   state.tool = tool;
   for (const button of document.querySelectorAll(".tool-button")) {
     button.classList.toggle("active", button.dataset.tool === tool);
@@ -1624,18 +1991,16 @@ function setTool(tool) {
   renderBrushCursor();
 }
 
-// Brush and eraser show their footprint instead of the crosshair: a ring
-// over the canvas, sized in frame pixels like the stroke, so it follows zoom.
+// The brush shows its footprint instead of the crosshair: a ring over the
+// canvas, sized in frame pixels like the stroke, so it follows zoom.
 function renderBrushCursor() {
-  const painting = state.tool === "brush" || state.tool === "eraser";
+  const painting = state.tool === "brush";
   els.canvas.classList.toggle("brush-cursor-active", painting);
   const point = state.hoverPoint;
   els.brushCursor.hidden = !painting || !point;
   if (els.brushCursor.hidden) return;
   const radius = state.brushRadius;
-  els.brushCursor.classList.toggle(
-    "eraser", state.isPainting ? state.strokeErases : state.tool === "eraser"
-  );
+  els.brushCursor.classList.toggle("eraser", state.isPainting && state.strokeErases);
   els.brushCursor.style.left = `${((point.x - radius) / frameWidth) * 100}%`;
   els.brushCursor.style.top = `${((point.y - radius) / frameHeight) * 100}%`;
   els.brushCursor.style.width = `${((2 * radius) / frameWidth) * 100}%`;
@@ -1650,77 +2015,171 @@ function imageCoordsFromEvent(event) {
   };
 }
 
-async function handlePointClick(x, y, positive, addComponent) {
-  if (!state.selectedObjectId) {
-    setStatus("Select or create an object first");
-    return;
-  }
+// +/- tool: clicks mask the selected object (Add in the class list makes a
+// new one). Left clicks are positive points, right clicks negative ones;
+// together they give a candidate mask, shown in the object's color but not
+// saved. Confirm Mask (Enter) saves it; Refuse Mask (Esc) discards it.
+function handlePointClick(x, y, positive) {
   const unsupported = unsupportedReason("point_prompts");
   if (unsupported) {
-    setStatus(`${unsupported} -- use SAM 2.1 for point prompts`);
+    setStatus(`${unsupported} -- use SAM 2.1 or SAM 3 for clicks`);
     return;
   }
-  state.pendingPoints.push({ x, y, positive });
-  render();
-
-  let previousMaskBase64 = null;
-  if (addComponent) {
-    const cached = objectMaskCache.get(`${state.currentFrame}:${state.selectedObjectId}`);
-    if (cached) previousMaskBase64 = canvasToBinaryMaskPngBase64(cloneCanvas(cached));
+  const objectId = state.selectedObjectId;
+  if (!objectId) {
+    setStatus("Select an object first, or press Add next to a class to make a new one");
+    return;
   }
+  let session = state.promptSession;
+  if (session?.closing) return; // Confirm Mask is saving it
+  if (!session || session.frame !== state.currentFrame || session.objectId !== objectId) {
+    if (!positive) {
+      setStatus("Left-click the object to mask it; right clicks then remove areas from it");
+      return;
+    }
+    endPromptSession();
+    session = startPromptSession(objectId);
+  }
+  const point = { x, y, positive };
+  state.pendingPoints.push(point);
+  render();
+  const points = state.pendingPoints.slice();
+  session.requests = session.requests.then(() => runSegment(session, points, point));
+}
 
+function startPromptSession(objectId) {
+  const session = {
+    frame: state.currentFrame,
+    objectId,
+    requests: Promise.resolve(),
+    candidate: null, // PNG base64 of the mask the clicks gave, not saved yet
+    score: null,
+    backendId: null,
+    closing: false,
+  };
+  state.promptSession = session;
+  state.pendingPoints = [];
+  setMaskButtonsEnabled(true);
+  return session;
+}
+
+function setMaskButtonsEnabled(enabled) {
+  els.confirmMaskButton.disabled = !enabled;
+  els.refuseMaskButton.disabled = !enabled;
+}
+
+// Ends the clicks on the current object (Refuse Mask, Esc, another frame,
+// tool or selection). A candidate not saved with Confirm Mask is discarded:
+// the object keeps the mask it had. Returns whether one was.
+function endPromptSession() {
+  const session = state.promptSession;
+  state.pendingPoints = [];
+  setMaskButtonsEnabled(false);
+  if (!session) return false;
+  state.promptSession = null;
+  const discarded = Boolean(session.candidate);
+  if (
+    discarded && state.editMaskObjectId === session.objectId
+    && state.currentFrame === session.frame
+  ) {
+    const saved = objectMaskCache.get(`${session.frame}:${session.objectId}`);
+    state.editMaskCanvas = saved ? cloneCanvas(saved) : blankBinaryCanvas();
+  }
+  if (discarded) setStatus("Refused the clicked mask -- the object keeps the mask it had");
+  render();
+  return discarded;
+}
+
+// Refuse Mask (Esc): drop what the clicks made; the object stays selected,
+// so clicking again starts over.
+function refuseMask() {
+  if (!state.promptSession || state.promptSession.closing) return;
+  if (!endPromptSession()) setStatus("Points cleared -- the object keeps the mask it had");
+}
+
+async function runSegment(session, points, point) {
+  if (state.promptSession !== session) return;
+  const { objectId } = session;
+  const backendId = state.selectedBackendId;
   let response;
   try {
     response = await apiJson("POST", `/api/v1/projects/${projectId}/segment`, {
-      backend_id: state.selectedBackendId,
-      frame_index: state.currentFrame,
-      object_id: state.selectedObjectId,
-      points: state.pendingPoints,
-      previous_mask_png_base64: previousMaskBase64,
+      backend_id: backendId,
+      frame_index: session.frame,
+      object_id: objectId,
+      points,
+      previous_mask_png_base64: null,
     });
   } catch (error) {
-    // Drop the point again: it produced no candidate, so leaving it on the
-    // canvas would make the next click send a prompt the operator never saw
-    // rejected.
-    state.pendingPoints.pop();
-    render();
+    // Drop the point: it gave no mask, and the next click must not send a
+    // prompt the operator never saw a result of.
+    if (state.promptSession === session) {
+      state.pendingPoints = state.pendingPoints.filter((entry) => entry !== point);
+      render();
+    }
     setStatus(`Segmentation failed: ${error.detail || error.message}`);
     return;
   }
-
-  const overlayCanvas = await coloredOverlayFromMaskBase64(
-    response.visible_mask_png_base64, objectColorTuple(state.selectedObjectId), 0.8
+  if (state.promptSession !== session) return;
+  if (!response.component_count && !session.candidate) {
+    state.pendingPoints = state.pendingPoints.filter((entry) => entry !== point);
+    render();
+    setStatus("Nothing found there -- click inside the object");
+    return;
+  }
+  const canvas = await binaryCanvasFromMaskBase64(response.visible_mask_png_base64);
+  if (state.promptSession !== session) return;
+  session.candidate = response.visible_mask_png_base64;
+  session.score = typeof response.score === "number" ? response.score : null;
+  session.backendId = backendId;
+  if (state.currentFrame === session.frame && state.selectedObjectId === objectId) {
+    state.editMaskObjectId = objectId;
+    state.editMaskCanvas = canvas;
+    render();
+  }
+  const name = state.objects.find((o) => o.object_id === objectId)?.label_name || "object";
+  const score = session.score === null ? "" : ` (score ${session.score.toFixed(2)})`;
+  setStatus(
+    `${name}${score}: not saved yet -- left click adds, right click removes; `
+    + "Confirm Mask (Enter) saves it, Refuse Mask (Esc) discards it"
   );
-  state.candidate = {
-    objectId: state.selectedObjectId,
-    base64: response.visible_mask_png_base64,
-    overlayCanvas,
-    componentCount: response.component_count,
-  };
-  els.acceptButton.disabled = false;
-  setStatus(`Candidate mask: ${response.component_count} component(s), score ${response.score ?? "n/a"}`);
-  render();
 }
 
-async function acceptCandidate() {
-  if (!state.candidate) return;
-  const backendId = state.selectedBackendId;
-  await upsertObjectMask(
-    state.candidate.objectId, state.candidate.base64, `${backendId}_interactive`,
-    { backendId, manuallyModified: false }
-  );
-  state.pendingPoints = [];
-  state.candidate = null;
-  els.acceptButton.disabled = true;
-  await rebuildEditMaskForSelectedObject();
-  render();
-}
-
-function clearPendingPoints() {
-  state.pendingPoints = [];
-  state.candidate = null;
-  els.acceptButton.disabled = true;
-  render();
+// Confirm Mask (Enter): saves the mask the clicks gave and ends the clicks.
+// The object stays selected, to be checked, painted or merged; new clicks
+// on it give a new candidate, saved only with Confirm Mask again.
+async function finishObject() {
+  const session = state.promptSession;
+  if (!session || session.closing) return;
+  session.closing = true;
+  setMaskButtonsEnabled(false);
+  await session.requests; // a click still being segmented counts
+  if (state.promptSession !== session) return;
+  const { objectId, frame } = session;
+  const name = state.objects.find((o) => o.object_id === objectId)?.label_name || "object";
+  if (!session.candidate) {
+    endPromptSession();
+    setStatus("Nothing was masked -- the object keeps the mask it had");
+    return;
+  }
+  try {
+    await enqueueSave(() => upsertObjectMask(
+      objectId, session.candidate, `${session.backendId}_interactive`,
+      { backendId: session.backendId, manuallyModified: false, frameIndex: frame }
+    ));
+  } catch (error) {
+    session.closing = false;
+    setMaskButtonsEnabled(true);
+    setStatus(`Could not save the mask: ${error.detail || error.message}`);
+    return;
+  }
+  session.candidate = null; // saved, so ending doesn't discard it
+  endPromptSession();
+  if (state.currentFrame === frame && state.selectedObjectId === objectId) {
+    await rebuildEditMaskForSelectedObject(); // from the saved mask
+    render();
+  }
+  setStatus(`Saved ${name} -- it stays selected; Add next to a class makes the next object`);
 }
 
 function paintAt(x, y, erase) {
@@ -1763,11 +2222,15 @@ function updateUndoRedoButtons() {
 // A delete is undone by the server restoring the objects; redone by
 // deleting them again.
 function undo() {
-  stepHistory("undoStack", "redoStack", (entry) => restoreDeleted(entry));
+  stepHistory(
+    "undoStack", "redoStack",
+    (entry) => (entry.kind === "edit" ? undoEdit(entry) : restoreDeleted(entry))
+  );
 }
 
 function redo() {
   stepHistory("redoStack", "undoStack", async (entry) => {
+    if (entry.kind === "edit") return redoEdit(entry);
     const done = await deleteObjects(entry.objectIds, entry.name);
     if (done) setStatus(`Deleted ${entry.name} again -- Undo (Ctrl+Z) brings it back`);
     return done;
@@ -1779,7 +2242,7 @@ function redo() {
 async function stepHistory(fromKey, toKey, applyDeletion) {
   const entry = state[fromKey][state[fromKey].length - 1];
   if (!entry || state.historyBusy) return;
-  if (entry.kind === "deleted") {
+  if (entry.kind === "deleted" || entry.kind === "edit") {
     state.historyBusy = true;
     try {
       if (await applyDeletion(entry)) {
@@ -1801,24 +2264,225 @@ async function stepHistory(fromKey, toKey, applyDeletion) {
   commitBrushStroke();
 }
 
-async function commitBrushStroke(erased = state.tool === "eraser") {
-  if (!state.selectedObjectId || !state.editMaskCanvas) return;
+// Saves the edit mask (the selected object's) as it is now.
+function commitBrushStroke(erased = false) {
+  if (!state.editMaskCanvas || !state.editMaskObjectId) return Promise.resolve();
+  const frameIndex = state.currentFrame;
+  const objectId = state.editMaskObjectId;
   const base64 = canvasToBinaryMaskPngBase64(cloneCanvas(state.editMaskCanvas));
-  await upsertObjectMask(
-    state.selectedObjectId, base64,
-    erased ? "manual_eraser" : "manual_brush",
-    { manuallyModified: true }
-  );
+  return enqueueSave(() => upsertObjectMask(
+    objectId, base64, erased ? "manual_eraser" : "manual_brush",
+    { manuallyModified: true, frameIndex }
+  )).catch((error) => {
+    setStatus(`Could not save the mask: ${error.detail || error.message}`);
+  });
 }
+
+// The cut tool: the dragged line splits the mask it crosses (the selected
+// object first) into separate objects.
+function finishCut() {
+  const line = state.cutLine;
+  state.cutLine = null;
+  render();
+  if (!line || line.length < 2) return;
+  const onFrame = (id) => (state.frameAnnotation?.objects || []).some((o) => o.object_id === id);
+  let target = state.selectedObjectId && onFrame(state.selectedObjectId)
+    ? state.selectedObjectId
+    : null;
+  if (!target) {
+    for (const [x, y] of line) {
+      target = objectAt(x, y);
+      if (target) break;
+    }
+  }
+  if (!target) {
+    setStatus("Draw the cut across a mask");
+    return;
+  }
+  splitObjectOnFrame(target, {
+    mode: "cut",
+    line: line.map(([x, y]) => [Math.round(x), Math.round(y)]),
+    thickness: Math.max(2, Math.round(3 / state.zoom)),
+  });
+}
+
+// ----------------------------------------------------------- object menu ----
+
+// Right click on a mask (or "Class" in the object list): for one object,
+// Split into parts; for several of one class, Merge; then the project's
+// classes -- picking one moves every selected object (on every frame) to it.
+let classMenu = null;
+
+function closeClassMenu() {
+  if (!classMenu) return;
+  classMenu.remove();
+  classMenu = null;
+}
+
+// "Class" in the object list: the menu for that object, under the button.
+// Selecting it redraws the list, so the button clicked is gone by then:
+// the menu goes under the object's new one.
+async function openObjectMenuForObject(objectId, anchor) {
+  if (!state.selectedObjectIds.has(objectId) || state.selectedObjectIds.size > 1) {
+    await selectObject(objectId);
+  }
+  const button = [...els.objectList.querySelectorAll("li")]
+    .find((item) => item.dataset.objectId === objectId)
+    ?.querySelector(".object-class");
+  const rect = (button && button.isConnected ? button : anchor).getBoundingClientRect();
+  openObjectMenu(rect.left, rect.bottom + 2);
+}
+
+function openObjectMenu(clientX, clientY) {
+  closeClassMenu();
+  const selected = [...state.selectedObjectIds]
+    .map((id) => state.objects.find((o) => o.object_id === id))
+    .filter(Boolean);
+  if (selected.length === 0) return;
+  const menu = document.createElement("div");
+  menu.id = "class-menu";
+  menu.className = "lv-class-menu";
+  menu.setAttribute("role", "menu");
+  const heading = (text) => {
+    const element = document.createElement("div");
+    element.className = "lv-class-menu-heading";
+    element.textContent = text;
+    menu.appendChild(element);
+  };
+  const action = (text, title, disabled, onClick) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.className = "lv-class-menu-action";
+    item.textContent = text;
+    item.title = title;
+    item.disabled = disabled;
+    item.addEventListener("click", () => {
+      closeClassMenu();
+      onClick();
+    });
+    menu.appendChild(item);
+  };
+
+  const single = selected.length === 1 ? selected[0] : null;
+  if (single) {
+    const entry = (state.frameAnnotation?.objects || [])
+      .find((o) => o.object_id === single.object_id);
+    const pieces = entry ? entry.connected_component_count : 0;
+    action(
+      "Split into parts",
+      !entry ? "It has no mask on this frame"
+        : pieces < 2 ? "The mask is one piece -- cut it with the cut tool (4)"
+          : `Every separate part on this frame becomes its own object (${pieces} parts)`,
+      pieces < 2,
+      () => splitObjectOnFrame(single.object_id, { mode: "components" })
+    );
+    heading(`${single.label_name} (${single.object_id.slice(0, 10)}) -- class:`);
+  } else {
+    const oneClass = new Set(selected.map((o) => o.label_id)).size === 1;
+    action(
+      `Merge ${selected.length} objects`,
+      oneClass
+        ? "Make them one object, on every frame (J)"
+        : "Only objects of the same class can be merged",
+      !oneClass,
+      mergeSelectedObjects
+    );
+    heading(`${selected.length} objects -- class:`);
+  }
+
+  state.labels.forEach((label, index) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitemradio");
+    const current = selected.every((o) => o.label_id === label.label_id);
+    item.setAttribute("aria-checked", String(current));
+    item.className = current ? "current" : "";
+    const swatch = document.createElement("span");
+    swatch.className = "lv-class-menu-swatch";
+    swatch.style.background = labelColorHex(label.label_id);
+    const text = document.createElement("span");
+    text.textContent = `${index}  ${label.name}`;
+    item.append(swatch, text);
+    item.addEventListener("click", () => {
+      closeClassMenu();
+      if (!current) changeObjectsClass(selected.map((o) => o.object_id), label.name);
+    });
+    menu.appendChild(item);
+  });
+  if (state.labels.length === 0) heading("No classes yet -- add one in the class list");
+  document.body.appendChild(menu);
+  // Keep it on screen.
+  const { width, height } = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(clientX, window.innerWidth - width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(clientY, window.innerHeight - height - 4))}px`;
+  classMenu = menu;
+  menu.querySelector("button:not(:disabled)")?.focus();
+}
+
+async function changeObjectsClass(objectIds, labelName) {
+  for (const objectId of objectIds) {
+    const object = state.objects.find((o) => o.object_id === objectId);
+    if (object && object.label_name !== labelName) await changeObjectClass(objectId, labelName);
+  }
+  if (objectIds.length > 1) setStatus(`${objectIds.length} objects are now ${labelName} on every frame`);
+}
+
+window.addEventListener("pointerdown", (event) => {
+  if (classMenu && !classMenu.contains(event.target) && event.target !== els.canvas) {
+    closeClassMenu();
+  }
+}, true);
+window.addEventListener("keydown", (event) => {
+  if (classMenu && event.key === "Escape") {
+    event.stopImmediatePropagation();
+    closeClassMenu();
+  }
+}, true);
+window.addEventListener("blur", closeClassMenu);
+els.canvasScroll.addEventListener("scroll", closeClassMenu);
 
 // ------------------------------------------------------------- pointer ----
 
 els.canvas.addEventListener("pointerdown", (event) => {
   // Editing applies to the frame on screen, so stop on it first.
   stopPlayback();
+  // Leave a focused button or field, so Enter/Esc act on the canvas work
+  // (not re-click "+ Add class", say).
+  if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
   const { x, y } = imageCoordsFromEvent(event);
-  if (state.tool === "point_positive" || state.tool === "point_negative") {
-    handlePointClick(x, y, state.tool === "point_positive", event.shiftKey);
+  closeClassMenu();
+  // Right click on a mask opens the object menu (Split / Merge, class) for
+  // the selection, or for that object when it isn't selected -- except while
+  // clicking an object with the +/- tool (there it is a negative point) and
+  // with the brush (right-drag erases).
+  const menuTool = state.tool === "select" || state.tool === "cut"
+    || (state.tool === "segment" && !state.promptSession);
+  if (event.button === 2 && menuTool) {
+    const hit = objectAt(x, y);
+    if (hit) {
+      const { clientX, clientY } = event;
+      const ready = state.selectedObjectIds.has(hit) ? Promise.resolve() : selectObject(hit);
+      ready.then(() => openObjectMenu(clientX, clientY));
+      return;
+    }
+  }
+  if (state.tool === "segment") {
+    if (event.button === 0 || event.button === 2) handlePointClick(x, y, event.button === 0);
+    return;
+  }
+  if (state.tool === "select") {
+    const hit = objectAt(x, y);
+    if (hit) selectObject(hit, { additive: event.shiftKey || event.ctrlKey || event.metaKey });
+    else if (!event.shiftKey) clearSelection();
+    return;
+  }
+  if (state.tool === "cut") {
+    if (event.button !== 0) return;
+    state.cutLine = [[x, y]];
+    render();
     return;
   }
   if (state.tool === "axis_hint") {
@@ -1831,36 +2495,47 @@ els.canvas.addEventListener("pointerdown", (event) => {
     render();
     return;
   }
-  if (state.tool === "brush" || state.tool === "eraser") {
-    if (!state.selectedObjectId) {
-      setStatus("Select or create an object first");
+  if (state.tool === "brush") {
+    if (!state.selectedObjectId || !state.editMaskCanvas) {
+      setStatus("Select an object to paint (1, or click it in the list), or press Add next to a class");
       return;
     }
     // A deactivated object's mask is kept server-side but not loaded here,
     // so a stroke would start from a blank canvas and save that over it --
     // the kept mask (which Activate restores) would be lost for good.
-    if (isInactiveOnFrame(state.selectedObjectId)) {
+    if (state.selectedObjectId && isInactiveOnFrame(state.selectedObjectId)) {
       setStatus("This object is deactivated on this frame -- press D to activate it before painting");
       return;
     }
     pushUndoSnapshot();
     state.isPainting = true;
-    state.strokeErases = state.tool === "eraser" || event.button === 2;
+    state.strokeErases = event.button === 2;
     paintAt(x, y, state.strokeErases);
     render();
     renderBrushCursor();
   }
 });
 
-// Right-drag erases with the brush, so the menu must not open over it.
+// Right click is a negative point and right-drag erases with the brush, so
+// the menu must not open over the frame.
 els.canvas.addEventListener("contextmenu", (event) => {
-  if (state.tool === "brush" || state.tool === "eraser") event.preventDefault();
+  if (["segment", "brush", "cut", "select"].includes(state.tool)) {
+    event.preventDefault();
+  }
 });
 
 els.canvas.addEventListener("pointermove", (event) => {
   const { x, y } = imageCoordsFromEvent(event);
   state.hoverPoint = { x, y };
   renderBrushCursor();
+  if (state.cutLine) {
+    const [lastX, lastY] = state.cutLine[state.cutLine.length - 1];
+    if (Math.hypot(x - lastX, y - lastY) * state.zoom >= 3) {
+      state.cutLine.push([x, y]);
+      render();
+    }
+    return;
+  }
   if (!state.isPainting) return;
   paintAt(x, y, state.strokeErases);
   render();
@@ -1872,6 +2547,7 @@ els.canvas.addEventListener("pointerleave", () => {
 });
 
 window.addEventListener("pointerup", () => {
+  if (state.cutLine) finishCut();
   if (state.isPainting) {
     state.isPainting = false;
     commitBrushStroke(state.strokeErases);
@@ -1983,6 +2659,8 @@ for (const button of document.querySelectorAll(".tool-button")) {
 }
 els.brushRadius.addEventListener("input", () => {
   state.brushRadius = parseInt(els.brushRadius.value, 10);
+  els.brushRadiusValue.textContent = String(state.brushRadius);
+  storeValue(BRUSH_RADIUS_STORAGE_KEY, state.brushRadius);
   renderBrushCursor();
 });
 els.maskOpacity.addEventListener("input", async () => {
@@ -2013,7 +2691,9 @@ els.showBoxes.addEventListener("change", () => {
 els.zoomSlider.addEventListener("input", () => {
   state.zoom = parseInt(els.zoomSlider.value, 10) / 100;
   applyZoom();
-  if (state.showBoxes) renderObjectBoxes(); // tag placement depends on zoom
+  // The selection outline, cut line and axis hints are drawn in frame
+  // pixels sized for the zoom (and the box tags placed for it), so redraw.
+  render();
 });
 
 // Goes through the slider so both wheel actions share its limits and its
@@ -2048,18 +2728,107 @@ els.canvasScroll.addEventListener("wheel", (event) => {
 
 els.undoButton.addEventListener("click", undo);
 els.redoButton.addEventListener("click", redo);
-els.acceptButton.addEventListener("click", acceptCandidate);
-els.clearPointsButton.addEventListener("click", clearPendingPoints);
-els.addObjectButton.addEventListener("click", createObject);
-
-// Enter in the name field creates the object -- the field is a plain text
-// input, so without this it would just do nothing (there is no form).
-els.newObjectLabel.addEventListener("keydown", (event) => {
+els.confirmMaskButton.addEventListener("click", finishObject);
+els.refuseMaskButton.addEventListener("click", refuseMask);
+els.addClassButton.addEventListener("click", addClass);
+els.newClassName.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
-    createObject();
+    addClass();
   }
 });
+els.mergeObjectsButton.addEventListener("click", mergeSelectedObjects);
+els.deleteObjectsButton.addEventListener("click", deleteSelectedObjects);
+els.splitObjectButton.addEventListener("click", () => {
+  if (state.selectedObjectId) splitObjectOnFrame(state.selectedObjectId, { mode: "components" });
+});
+
+// "Add data": more videos or images after the last frame. The project
+// video is rebuilt on the server, so the page reloads afterwards.
+const addMedia = {
+  button: document.getElementById("open-add-media-button"),
+  modal: document.getElementById("add-media-modal"),
+  form: document.getElementById("add-media-form"),
+  files: document.getElementById("add-media-files"),
+  nth: document.getElementById("add-media-nth"),
+  progress: document.getElementById("add-media-progress"),
+  status: document.getElementById("add-media-status"),
+  submit: document.getElementById("add-media-submit"),
+  busy: false,
+};
+
+function closeAddMedia() {
+  if (!addMedia.busy) addMedia.modal.hidden = true;
+}
+
+if (addMedia.button) {
+  addMedia.button.addEventListener("click", () => {
+    if (state.propagationRunning) {
+      setStatus("Wait for the propagation to finish before adding data");
+      return;
+    }
+    addMedia.form.reset();
+    addMedia.progress.hidden = true;
+    addMedia.status.textContent = "";
+    addMedia.modal.hidden = false;
+  });
+  document.getElementById("add-media-close").addEventListener("click", closeAddMedia);
+  document.getElementById("add-media-cancel").addEventListener("click", closeAddMedia);
+  addMedia.form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const files = Array.from(addMedia.files.files || []);
+    if (!files.length || addMedia.busy) return;
+    endPromptSession();
+    await state.saveChain;
+    const formData = new FormData();
+    for (const file of files) formData.append("files", file);
+    formData.append("keep_every_nth", String(Math.max(1, parseInt(addMedia.nth.value, 10) || 1)));
+    const xhr = new XMLHttpRequest();
+    addMedia.busy = true;
+    addMedia.submit.disabled = true;
+    addMedia.progress.hidden = false;
+    addMedia.progress.value = 0;
+    addMedia.status.textContent = "Uploading...";
+    const fail = (text) => {
+      addMedia.busy = false;
+      addMedia.submit.disabled = false;
+      addMedia.progress.hidden = true;
+      addMedia.status.textContent = text;
+    };
+    xhr.upload.addEventListener("progress", (progressEvent) => {
+      if (progressEvent.lengthComputable) {
+        addMedia.progress.value = Math.round((progressEvent.loaded / progressEvent.total) * 100);
+      }
+    });
+    xhr.upload.addEventListener("load", () => {
+      addMedia.progress.removeAttribute("value");
+      addMedia.status.textContent = "Rebuilding the project video on the server...";
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const { report } = JSON.parse(xhr.responseText);
+        addMedia.status.textContent = `Added ${report.frame_count} frame(s) -- reloading...`;
+        window.location.reload();
+        return;
+      }
+      if (xhr.status === 401) {
+        window.location.reload();
+        return;
+      }
+      let detail = xhr.responseText;
+      try {
+        detail = JSON.parse(xhr.responseText).detail || detail;
+      } catch {
+        // not JSON
+      }
+      fail(`Could not add the files (${xhr.status}): ${detail}`);
+    });
+    xhr.addEventListener("error", () => fail("Upload failed: network error"));
+    xhr.open("POST", `/api/v1/projects/${projectId}/media`);
+    xhr.setRequestHeader(CSRF_HEADER, CSRF_HEADER_VALUE);
+    xhr.send(formData);
+  });
+}
 
 // Project status: an operator-set workflow label, deliberately independent
 // of per-frame review. Rides the same revision-checked PATCH as ui_state.
@@ -2308,6 +3077,10 @@ async function pollJobUntilDone(jobId) {
 }
 
 async function startPropagation() {
+  if (state.promptSession?.candidate) {
+    setStatus("Confirm the clicked mask (Enter) or refuse it (Esc) first");
+    return;
+  }
   const frameObjects = (state.frameAnnotation && state.frameAnnotation.objects) || [];
   const seededIds = new Set(frameObjects.map((o) => o.object_id));
   const objectIds = state.objects
@@ -2323,6 +3096,8 @@ async function startPropagation() {
     setStatus(`Frame ${endFrame} is the current frame -- pick another frame to propagate to`);
     return;
   }
+  endPromptSession();
+  await state.saveChain;
 
   if (els.propagationNotify.checked) prepareCompletionNotice();
   setPropagationRunning(true);
@@ -2395,22 +3170,18 @@ els.propagationLastFrameButton.addEventListener("click", () =>
   setPropagationEndFrame(frameCount - 1)
 );
 
+
 // ---------------------------------------------------------- shortcuts ----
 
 // Letter shortcuts that act on the current frame or tool; while playing they
 // stop playback first, so they apply to the frame on screen.
-const EDITING_KEYS = new Set([..."bepnahdrBEPNAHDR"]);
+const EDITING_KEYS = new Set([..."drjDRJ"]);
 
-// The number row picks the rail's tools top to bottom. Matched by physical
-// key, so it works with or without Shift and on any layout -- on a Czech
-// keyboard these keys type + ě š č ř; the characters are a fallback.
+// The number row picks the tool, as on the rail. Matched by physical key, so
+// it works on any layout -- on a Czech keyboard these keys type + ě š č ř.
 const TOOL_BY_KEY_CODE = {
-  Digit1: "point_positive", Digit2: "point_negative", Digit3: "brush",
-  Digit4: "eraser", Digit5: "axis_hint",
-};
-const TOOL_BY_KEY = {
-  1: "point_positive", "+": "point_positive", 2: "point_negative", "ě": "point_negative",
-  3: "brush", "š": "brush", 4: "eraser", "č": "eraser", 5: "axis_hint", "ř": "axis_hint",
+  Digit1: "select", Digit2: "segment", Digit3: "brush", Digit4: "cut", Digit5: "axis_hint",
+  Numpad1: "select", Numpad2: "segment", Numpad3: "brush", Numpad4: "cut", Numpad5: "axis_hint",
 };
 
 // Fields where Space is typed text. The frame slider/number box keep focus
@@ -2431,32 +3202,48 @@ window.addEventListener("keydown", (event) => {
   }
   if (tag === "TEXTAREA" || tag === "SELECT") return;
   // Sliders and checkboxes type nothing, so shortcuts still work after
-  // using one (e.g. set the brush radius, then 4 for the eraser) -- except
+  // using one (e.g. set the brush radius, then 4 for the cut tool) -- except
   // the arrows, which move the slider.
   if (tag === "INPUT" && (
     !SHORTCUT_INPUT_TYPES.has(event.target.type) || event.key.startsWith("Arrow")
   )) return;
+  // An open dialog handles its own keys (Esc closes it).
+  if (document.querySelector(".lv-modal-backdrop:not([hidden])")) {
+    if (event.key === "Escape" && !addMedia.modal.hidden) closeAddMedia();
+    return;
+  }
   if (event.ctrlKey && event.key === "z") { event.preventDefault(); undo(); return; }
   if (event.ctrlKey && event.key === "y") { event.preventDefault(); redo(); return; }
   // Leave browser shortcuts alone -- Ctrl+R must reload, not mark reviewed.
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  const numberTool = TOOL_BY_KEY_CODE[event.code] || TOOL_BY_KEY[event.key.toLowerCase()];
-  if (numberTool) {
+  const tool = TOOL_BY_KEY_CODE[event.code];
+  if (tool) {
     stopPlayback();
-    setTool(numberTool);
+    setTool(tool);
     return;
   }
   if (EDITING_KEYS.has(event.key)) stopPlayback();
   switch (event.key) {
     case "ArrowLeft": goToFrame(state.currentFrame - 1); break;
     case "ArrowRight": goToFrame(state.currentFrame + 1); break;
-    case "b": case "B": setTool("brush"); break;
-    case "e": case "E": setTool("eraser"); break;
-    case "p": case "P": setTool("point_positive"); break;
-    case "n": case "N": setTool("point_negative"); break;
-    case "a": case "A": setTool("axis_hint"); break;
-    case "h": case "H":
-      if (state.selectedObjectId) toggleObjectViewHidden(state.selectedObjectId);
+    case "j": case "J": mergeSelectedObjects(); break;
+    case "Enter":
+      if (tag !== "BUTTON") finishObject();
+      break;
+    case "Escape":
+      if (state.promptSession) refuseMask();
+      else if (state.cutLine || state.pendingAxisPoints.length) {
+        state.cutLine = null;
+        state.pendingAxisPoints = [];
+        els.saveAxisHintButton.disabled = true;
+        render();
+      } else if (state.selectedObjectIds.size) {
+        clearSelection();
+        setStatus("Nothing selected -- select an object, or press Add next to a class");
+      }
+      break;
+    case "Delete":
+      deleteSelectedObjects();
       break;
     case "d": case "D":
       if (event.shiftKey) {
@@ -2489,7 +3276,10 @@ async function init() {
   els.frameCountLabel.textContent = `/ ${frameCount}`;
   els.propagationEndFrame.max = String(frameCount - 1);
   setPropagationEndFrame(frameCount - 1);
-  setTool("point_positive");
+  els.brushRadius.value = String(state.brushRadius);
+  state.brushRadius = parseInt(els.brushRadius.value, 10);
+  els.brushRadiusValue.textContent = String(state.brushRadius);
+  setTool("segment");
 
   await loadBackends();
   await loadLabelsAndObjects();

@@ -74,3 +74,30 @@ class DeletedObject(BaseModel):
     label: LabelDefinition | None = None
     label_position: int | None = None
     frames: list[DeletedObjectFrame] = Field(default_factory=list)
+
+
+class EditUndoRecord(BaseModel):
+    """One object removed by an edit, and where it stood in objects.json."""
+
+    position: int
+    record: ObjectRecord
+
+
+class EditUndo(BaseModel):
+    """What an object merge or a mask split changed, so Undo can put it
+    back: the masks of every object involved, on every frame they were on
+    before; the objects the edit removed (merge) or created (split); and
+    a digest of those objects' masks right after the edit, so Undo refuses
+    once something else has changed them. ``annotations/undo/<undo_id>.json``."""
+
+    schema_version: int = 1
+    undo_id: str
+    #: ``merge`` or ``split`` (a cut is a split along a line).
+    kind: str
+    #: Every object whose masks the edit changed or created.
+    object_ids: list[str]
+    removed: list[EditUndoRecord] = Field(default_factory=list)
+    created_object_ids: list[str] = Field(default_factory=list)
+    before: list[DeletedObjectFrame] = Field(default_factory=list)
+    #: ``frame_index -> digest`` of those objects' masks after the edit.
+    after: dict[int, str] = Field(default_factory=dict)

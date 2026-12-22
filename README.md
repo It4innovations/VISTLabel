@@ -7,11 +7,13 @@ prompts and a brush, propagate the masks through the video, review what
 the model produced and export the result for training.
 
 - Browser UI (Chrome/Firefox), no CDN assets, no network access at runtime.
-- MP4 upload with optional downscaling and frame thinning, or import of an
-  existing COCO or YOLO dataset.
-- SAM 2.1 / SAM 3 point prompts, SAM 3 text search ("find the pipette"),
-  brush and eraser, multi-part objects through occlusions, optional
-  YOLO + SAM automatic pre-annotation.
+- Projects from any mix of videos and images (with optional downscaling
+  and frame thinning, and more added later), or import of an existing
+  COCO or YOLO dataset.
+- Classes set up front; SAM 2.1 / SAM 3 point prompts, SAM 3 text search
+  ("find the pipette"), brush and eraser, merge, split and cut of objects
+  (with undo), multi-part objects through occlusions, optional YOLO + SAM
+  automatic pre-annotation.
 - Chunked, checkpointed video propagation that can be paused, resumed and
   survives restarts.
 - Review queue for doubtful frames, train / val / excluded splits, and

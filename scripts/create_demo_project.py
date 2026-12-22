@@ -82,7 +82,14 @@ def main(argv: list[str] | None = None) -> int:
         project.project_id,
         expected_revision=project.revision,
         mutate=lambda state: state.model_copy(
-            update={"status": ProjectStatus.IN_PROGRESS, "source": source_info}
+            update={
+                "status": ProjectStatus.IN_PROGRESS,
+                "source": source_info,
+                # As the upload does: the Projects card shows this total.
+                "progress": state.progress.model_copy(
+                    update={"total_frame_count": len(timestamps)}
+                ),
+            }
         ),
     )
 
